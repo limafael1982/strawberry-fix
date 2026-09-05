@@ -51,10 +51,10 @@ namespace {
 
 constexpr char kOAuthAuthorizeUrl[] = "https://accounts.spotify.com/authorize";
 constexpr char kOAuthAccessTokenUrl[] = "https://accounts.spotify.com/api/token";
-constexpr char kOAuthRedirectUrl[] = "http://127.0.0.1:63111";
+constexpr char kOAuthRedirectUrl[] = "http://127.0.0.1:8888/login";
 constexpr char kOAuthScope[] = "user-follow-read user-follow-modify user-library-read user-library-modify streaming";
-constexpr char kClientIDB64[] = "ZTZjY2Y2OTQ5NzY1NGE3NThjOTAxNWViYzdiMWQzMTc=";
-constexpr char kClientSecretB64[] = "N2ZlMDMxODk1NTBlNDE3ZGI1ZWQ1MzE3ZGZlZmU2MTE=";
+constexpr char kClientIDB64[] = "NjViNzA4MDczZmMwNDgwZWE5MmEwNzcyMzNjYTg3YmQ=";
+constexpr char kClientSecretB64[] = "";
 constexpr char kArtistsSongsTable[] = "spotify_artists_songs";
 constexpr char kAlbumsSongsTable[] = "spotify_albums_songs";
 constexpr char kSongsTable[] = "spotify_songs";

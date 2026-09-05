@@ -1613,7 +1613,7 @@ target_link_libraries(strawberry_lib PUBLIC
   $<$<BOOL:${HAVE_GIO_UNIX}>:PkgConfig::GIO_UNIX>
   $<$<BOOL:${HAVE_AUDIOCD}>:PkgConfig::LIBCDIO>
   $<$<BOOL:${HAVE_MTP}>:PkgConfig::LIBMTP>
-  $<$<BOOL:${HAVE_GPOD}>:PkgConfig::LIBGPOD PkgConfig::GDK_PIXBUF>
+  $<$<BOOL:${HAVE_GPOD}>:PkgConfig::LIBGPOD> $<$<BOOL:${HAVE_GPOD}>:PkgConfig::GDK_PIXBUF>
   $<$<BOOL:${HAVE_QTSPARKLE}>:qtsparkle-qt${QT_VERSION_MAJOR}::qtsparkle>
   $<$<BOOL:${WIN32}>:dsound dwmapi ${GETOPT_LIBRARIES}>
   $<$<BOOL:${MSVC}>:WindowsApp>
