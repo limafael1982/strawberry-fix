@@ -102,6 +102,9 @@ void SpotifySettingsPage::Load() {
   ui_->checkbox_download_album_covers->setChecked(s.value(kDownloadAlbumCovers, kDefaultDownloadAlbumCovers).toBool());
   ui_->checkbox_remove_remastered->setChecked(s.value(kRemoveRemastered, kDefaultRemoveRemastered).toBool());
 
+  ui_->search_client_id->setText(s.value(kSearchClientId).toString());
+  ui_->search_client_secret->setText(s.value(kSearchClientSecret).toString());
+
   s.endGroup();
 
   if (service_->authenticated()) ui_->login_state->SetLoggedIn(LoginStateWidget::State::LoggedIn);
@@ -124,6 +127,8 @@ void SpotifySettingsPage::Save() {
   s.setValue(kFetchAlbums, ui_->checkbox_fetchalbums->isChecked());
   s.setValue(kDownloadAlbumCovers, ui_->checkbox_download_album_covers->isChecked());
   s.setValue(kRemoveRemastered, ui_->checkbox_remove_remastered->isChecked());
+  s.setValue(kSearchClientId, ui_->search_client_id->text().trimmed());
+  s.setValue(kSearchClientSecret, ui_->search_client_secret->text().trimmed());
   s.endGroup();
 
 }

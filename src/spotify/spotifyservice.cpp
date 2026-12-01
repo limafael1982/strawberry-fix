@@ -72,6 +72,8 @@ SpotifyService::SpotifyService(const SharedPtr<TaskManager> task_manager,
     : StreamingService(Song::Source::Spotify, u"Spotify"_s, u"spotify"_s, QLatin1String(SpotifySettings::kSettingsGroup), parent),
       network_(network),
       oauth_(new OAuthenticator(network, this)),
+      oauth_search_(new OAuthenticator(network, this)),
+      timer_search_token_(new QTimer(this)),
       artists_collection_backend_(nullptr),
       albums_collection_backend_(nullptr),
       songs_collection_backend_(nullptr),
@@ -103,6 +105,16 @@ SpotifyService::SpotifyService(const SharedPtr<TaskManager> task_manager,
   oauth_->set_use_local_redirect_server(true);
   oauth_->set_random_port(false);
   QObject::connect(oauth_, &OAuthenticator::AuthenticationFinished, this, &SpotifyService::OAuthFinished);
+
+  // Separate client credentials authenticator used for search and metadata requests, so the
+  // playback session (authorization code flow) keeps using the built-in client ID.
+  oauth_search_->set_settings_group(QLatin1String(SpotifySettings::kSearchTokenSettingsGroup));
+  oauth_search_->set_type(OAuthenticator::Type::Client_Credentials);
+  oauth_search_->set_access_token_url(QUrl(QLatin1String(kOAuthAccessTokenUrl)));
+  QObject::connect(oauth_search_, &OAuthenticator::AuthenticationFinished, this, &SpotifyService::SearchOAuthFinished);
+
+  timer_search_token_->setSingleShot(true);
+  QObject::connect(timer_search_token_, &QTimer::timeout, oauth_search_, &OAuthenticator::Authenticate);
 
   // Backends
 
@@ -143,8 +155,9 @@ SpotifyService::SpotifyService(const SharedPtr<TaskManager> task_manager,
   QObject::connect(favorite_request_, &SpotifyFavoriteRequest::AlbumsRemoved, &*albums_collection_backend_, &CollectionBackend::DeleteSongs);
   QObject::connect(favorite_request_, &SpotifyFavoriteRequest::SongsRemoved, &*songs_collection_backend_, &CollectionBackend::DeleteSongs);
 
-  SpotifyService::ReloadSettings();
   oauth_->LoadSession();
+  oauth_search_->LoadSession();
+  SpotifyService::ReloadSettings();
 
 }
 
@@ -192,6 +205,18 @@ QByteArray SpotifyService::authorization_header() const {
 
 }
 
+bool SpotifyService::search_authenticated() const {
+
+  return oauth_search_->authenticated();
+
+}
+
+QByteArray SpotifyService::search_authorization_header() const {
+
+  return oauth_search_->authorization_header();
+
+}
+
 void SpotifyService::ReloadSettings() {
 
   Settings s;
@@ -207,9 +232,48 @@ void SpotifyService::ReloadSettings() {
   download_album_covers_ = s.value(SpotifySettings::kDownloadAlbumCovers, SpotifySettings::kDefaultDownloadAlbumCovers).toBool();
   remove_remastered_ = s.value(SpotifySettings::kRemoveRemastered, SpotifySettings::kDefaultRemoveRemastered).toBool();
 
+  const QString search_client_id = s.value(SpotifySettings::kSearchClientId).toString();
+  const QString search_client_secret = s.value(SpotifySettings::kSearchClientSecret).toString();
+
   s.endGroup();
 
   timer_search_delay_->setInterval(static_cast<int>(search_delay));
+
+  if (search_client_id != search_client_id_ || search_client_secret != search_client_secret_) {
+    search_client_id_ = search_client_id;
+    search_client_secret_ = search_client_secret;
+    ClearSearchSession();
+  }
+
+  ConfigureSearchAuthentication();
+
+}
+
+void SpotifyService::ConfigureSearchAuthentication() {
+
+  oauth_search_->set_client_id(search_client_id_);
+  oauth_search_->set_client_secret(search_client_secret_);
+
+  if (search_client_id_.isEmpty() || search_client_secret_.isEmpty()) {
+    ClearSearchSession();
+    return;
+  }
+
+  if (oauth_search_->authenticated() && timer_search_token_->isActive()) {
+    return;
+  }
+
+  timer_search_token_->stop();
+  oauth_search_->Authenticate();
+
+}
+
+void SpotifyService::StartSearchTokenTimer() {
+
+  const qint64 expires_in = oauth_search_->expires_in();
+  const qint64 interval = expires_in > 0 ? std::max<qint64>(60, expires_in - 120) : 3000;
+
+  timer_search_token_->start(static_cast<int>(interval * 1000));
 
 }
 
@@ -225,6 +289,13 @@ void SpotifyService::ClearSession() {
 
 }
 
+void SpotifyService::ClearSearchSession() {
+
+  timer_search_token_->stop();
+  oauth_search_->ClearSession();
+
+}
+
 void SpotifyService::OAuthFinished(const bool success, const QString &error) {
 
   if (success) {
@@ -236,6 +307,19 @@ void SpotifyService::OAuthFinished(const bool success, const QString &error) {
   }
 
   Q_EMIT LoginFinished(success);
+
+}
+
+void SpotifyService::SearchOAuthFinished(const bool success, const QString &error) {
+
+  if (success) {
+    qLog(Debug) << "Spotify: Search authentication was successful.";
+    StartSearchTokenTimer();
+  }
+  else {
+    qLog(Error) << "Spotify: Search authentication failed:" << error;
+    timer_search_token_->start(300 * 1000);
+  }
 
 }
 
@@ -400,7 +484,7 @@ int SpotifyService::Search(const QString &text, const SearchType type) {
 
 void SpotifyService::StartSearch() {
 
-  if (!authenticated()) {
+  if (!search_authenticated()) {
     Q_EMIT SearchResults(pending_search_id_, SongMap(), tr("Not authenticated with Spotify."));
     Q_EMIT OpenSettingsDialog(kSource);
     return;

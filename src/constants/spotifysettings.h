@@ -33,6 +33,12 @@ constexpr char kFetchAlbums[] = "fetchalbums";
 constexpr char kDownloadAlbumCovers[] = "downloadalbumcovers";
 constexpr char kRemoveRemastered[] = "remove_remastered";
 
+constexpr char kSearchClientId[] = "search_client_id";
+constexpr char kSearchClientSecret[] = "search_client_secret";
+
+// Separate settings group so the client credentials token used for search does not overwrite the playback session.
+constexpr char kSearchTokenSettingsGroup[] = "SpotifySearch";
+
 constexpr char kAccessToken[] = "access_token";
 constexpr char kRefreshToken[] = "refresh_token";
 constexpr char kExpiresIn[] = "expires_in";

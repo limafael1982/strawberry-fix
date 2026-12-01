@@ -48,6 +48,8 @@ class SpotifyBaseRequest : public JsonBaseRequest {
     StreamURL,
   };
 
+  void set_use_search_credentials(const bool use_search_credentials) { use_search_credentials_ = use_search_credentials; }
+
  protected:
   QString service_name() const override;
   bool authentication_required() const override;
@@ -60,6 +62,7 @@ class SpotifyBaseRequest : public JsonBaseRequest {
 
  protected:
   SpotifyService *service_;
+  bool use_search_credentials_;
 };
 
 #endif  // SPOTIFYBASEREQUEST_H

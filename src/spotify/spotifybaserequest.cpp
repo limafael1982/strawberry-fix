@@ -31,7 +31,8 @@ using namespace Qt::Literals::StringLiterals;
 
 SpotifyBaseRequest::SpotifyBaseRequest(SpotifyService *service, const SharedPtr<NetworkAccessManager> network, QObject *parent)
     : JsonBaseRequest(network, parent),
-      service_(service) {}
+      service_(service),
+      use_search_credentials_(false) {}
 
 QString SpotifyBaseRequest::service_name() const {
 
@@ -47,7 +48,7 @@ bool SpotifyBaseRequest::authentication_required() const {
 
 bool SpotifyBaseRequest::authenticated() const {
 
-  return service_->authenticated();
+  return use_search_credentials_ ? service_->search_authenticated() : service_->authenticated();
 
 }
 
@@ -59,7 +60,7 @@ bool SpotifyBaseRequest::use_authorization_header() const {
 
 QByteArray SpotifyBaseRequest::authorization_header() const {
 
-  return service_->authorization_header();
+  return use_search_credentials_ ? service_->search_authorization_header() : service_->authorization_header();
 
 }
 
@@ -122,7 +123,12 @@ JsonBaseRequest::JsonObjectResult SpotifyBaseRequest::ParseJsonObject(QNetworkRe
   }
 
   if (reply->error() == QNetworkReply::AuthenticationRequiredError) {
-    service_->ClearSession();
+    if (use_search_credentials_) {
+      service_->ClearSearchSession();
+    }
+    else {
+      service_->ClearSession();
+    }
   }
 
   return result;

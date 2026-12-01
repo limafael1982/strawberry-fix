@@ -78,6 +78,9 @@ class SpotifyService : public StreamingService {
   bool authenticated() const override;
   QByteArray authorization_header() const;
 
+  bool search_authenticated() const;
+  QByteArray search_authorization_header() const;
+
   SharedPtr<CollectionBackend> artists_collection_backend() override { return artists_collection_backend_; }
   SharedPtr<CollectionBackend> albums_collection_backend() override { return albums_collection_backend_; }
   SharedPtr<CollectionBackend> songs_collection_backend() override { return songs_collection_backend_; }
@@ -96,6 +99,7 @@ class SpotifyService : public StreamingService {
  public Q_SLOTS:
   void Authenticate();
   void ClearSession();
+  void ClearSearchSession();
   void GetArtists() override;
   void GetAlbums() override;
   void GetSongs() override;
@@ -106,6 +110,7 @@ class SpotifyService : public StreamingService {
  private Q_SLOTS:
   void ExitReceived();
   void OAuthFinished(const bool success, const QString &error = QString());
+  void SearchOAuthFinished(const bool success, const QString &error = QString());
   void StartSearch();
   void ArtistsResultsReceived(const int id, const SongMap &songs, const QString &error);
   void AlbumsResultsReceived(const int id, const SongMap &songs, const QString &error);
@@ -123,11 +128,18 @@ class SpotifyService : public StreamingService {
 
  private:
   void SendSearch();
+  void ConfigureSearchAuthentication();
+  void StartSearchTokenTimer();
 
  private:
   const SharedPtr<NetworkAccessManager> network_;
 
   OAuthenticator *oauth_;
+  OAuthenticator *oauth_search_;
+  QTimer *timer_search_token_;
+
+  QString search_client_id_;
+  QString search_client_secret_;
 
   SharedPtr<CollectionBackend> artists_collection_backend_;
   SharedPtr<CollectionBackend> albums_collection_backend_;

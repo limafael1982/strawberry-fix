@@ -98,6 +98,8 @@ SpotifyRequest::SpotifyRequest(SpotifyService *service, const SharedPtr<NetworkA
   timer_flush_requests_->setSingleShot(false);
   QObject::connect(timer_flush_requests_, &QTimer::timeout, this, &SpotifyRequest::FlushRequests);
 
+  set_use_search_credentials(type == Type::SearchArtists || type == Type::SearchAlbums || type == Type::SearchSongs);
+
 }
 
 SpotifyRequest::~SpotifyRequest() {
@@ -110,7 +112,7 @@ SpotifyRequest::~SpotifyRequest() {
 
 void SpotifyRequest::Process() {
 
-  if (!service_->authenticated()) {
+  if (!authenticated()) {
     Q_EMIT UpdateStatus(query_id_, tr("Authenticating..."));
     return;
   }

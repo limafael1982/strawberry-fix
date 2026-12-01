@@ -41,7 +41,12 @@ constexpr qint64 kNsecPerMsec = 1000000LL;
 using namespace Qt::Literals::StringLiterals;
 
 SpotifyMetadataRequest::SpotifyMetadataRequest(SpotifyService *service, const SharedPtr<NetworkAccessManager> network, QObject *parent)
-    : SpotifyBaseRequest(service, network, parent) {}
+    : SpotifyBaseRequest(service, network, parent) {
+
+  // Track and artist metadata are public endpoints, use the client credentials token for them.
+  set_use_search_credentials(true);
+
+}
 
 void SpotifyMetadataRequest::FetchTrackMetadata(const QString &track_id) {
 
