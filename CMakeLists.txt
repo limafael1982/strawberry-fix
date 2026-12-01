@@ -570,6 +570,9 @@ set(SOURCES
   src/engine/gstengine.cpp
   src/engine/gstenginepipeline.cpp
   src/engine/gstbusmessageevent.cpp
+  src/engine/gstrecorder.cpp
+  src/core/recordicon.cpp
+  src/engine/recorderutils.cpp
 
   src/analyzer/fht.cpp
   src/analyzer/analyzerbase.cpp
@@ -731,6 +734,7 @@ set(SOURCES
   src/settings/contextsettingspage.cpp
   src/settings/notificationssettingspage.cpp
   src/settings/transcodersettingspage.cpp
+  src/settings/recordersettingspage.cpp
 
   src/dialogs/aboutdialog.cpp
   src/dialogs/console.cpp
@@ -892,6 +896,7 @@ set(HEADERS
   src/engine/devicefinders.h
   src/engine/gstengine.h
   src/engine/gstenginepipeline.h
+  src/engine/gstrecorder.h
 
   src/analyzer/analyzerbase.h
   src/analyzer/analyzercontainer.h
@@ -1029,6 +1034,7 @@ set(HEADERS
   src/settings/contextsettingspage.h
   src/settings/notificationssettingspage.h
   src/settings/transcodersettingspage.h
+  src/settings/recordersettingspage.h
 
   src/dialogs/aboutdialog.h
   src/dialogs/errordialog.h
@@ -1183,6 +1189,7 @@ set(UI
   src/settings/appearancesettingspage.ui
   src/settings/notificationssettingspage.ui
   src/settings/transcodersettingspage.ui
+  src/settings/recordersettingspage.ui
 
   src/equalizer/equalizer.ui
   src/equalizer/equalizerslider.ui

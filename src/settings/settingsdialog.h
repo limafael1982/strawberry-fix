@@ -85,6 +85,7 @@ class SettingsDialog : public QDialog {
     Covers,
     Lyrics,
     Transcoding,
+    Recording,
     Proxy,
     Appearance,
     Context,

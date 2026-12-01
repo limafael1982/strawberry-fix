@@ -67,6 +67,7 @@
 #include "coverssettingspage.h"
 #include "lyricssettingspage.h"
 #include "transcodersettingspage.h"
+#include "recordersettingspage.h"
 #include "networkproxysettingspage.h"
 #include "appearancesettingspage.h"
 #include "contextsettingspage.h"
@@ -137,6 +138,7 @@ SettingsDialog::SettingsDialog(const SharedPtr<Player> player,
   AddPage(Page::Covers, new CoversSettingsPage(this, cover_providers, this), general);
   AddPage(Page::Lyrics, new LyricsSettingsPage(this, lyrics_providers, this), general);
   AddPage(Page::Transcoding, new TranscoderSettingsPage(this, this), general);
+  AddPage(Page::Recording, new RecorderSettingsPage(this, player, this), general);
   AddPage(Page::Proxy, new NetworkProxySettingsPage(this, this), general);
 
   QTreeWidgetItem *iface = AddCategory(tr("User interface"));

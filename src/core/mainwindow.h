@@ -43,6 +43,7 @@
 #include <QString>
 #include <QUrl>
 #include <QImage>
+#include <QIcon>
 #include <QTimer>
 #include <QtEvents>
 
@@ -102,6 +103,7 @@ class RadioViewContainer;
 #if QT_CONFIG(sessionmanager)
 class QSessionManager;
 #endif
+class QLabel;
 
 #ifdef HAVE_DISCORD_RPC
 class DiscordRichPresence;
@@ -239,6 +241,14 @@ class MainWindow : public QMainWindow, public PlatformInterface {
   void ShowAboutDialog();
   void ShowErrorDialog(const QString &message);
   void CheckShowErrorDialog();
+
+  void RecordToggled(const bool enabled);
+  void ChooseRecordingFolder();
+  void RecordingEnabledChanged(const bool enabled);
+  void RecordingStarted(const QString &filename);
+  void RecordingFinished(const QString &filename);
+  void RecordingBlocked(const QString &message);
+
   void ShowTranscodeDialog();
   SettingsDialog *CreateSettingsDialog();
   EditTagDialog *CreateEditTagDialog();
@@ -431,6 +441,10 @@ class MainWindow : public QMainWindow, public PlatformInterface {
     QPersistentModelIndex persistent_index;
   };
   QList<MetadataQueueEntry> metadata_queue_;
+
+  QAction *action_record_;
+  QAction *action_recording_folder_;
+  QLabel *label_recording_;
 };
 
 #endif  // MAINWINDOW_H

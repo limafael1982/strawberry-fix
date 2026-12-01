@@ -48,6 +48,7 @@
 class QTimer;
 class QTimerEvent;
 class TaskManager;
+class GstRecorder;
 
 class GstEngine : public EngineBase, public GstBufferConsumer {
   Q_OBJECT
@@ -85,6 +86,13 @@ class GstEngine : public EngineBase, public GstBufferConsumer {
   bool ExclusiveModeSupport(const QString &output) const override;
 
   void ConsumeBuffer(GstBuffer *buffer, const int pipeline_id, const QString &format) override;
+
+  bool recording_supported() const override { return true; }
+  bool recording_enabled() const override;
+  void SetRecordingEnabled(const bool enabled) override;
+  void SetRecordingDirectory(const QString &directory) override;
+  QString recording_directory() const override;
+  void SetRecordingSong(const QUrl &media_url, const Song &song) override;
 
  public Q_SLOTS:
   void ReloadSettings() override;
@@ -137,6 +145,7 @@ class GstEngine : public EngineBase, public GstBufferConsumer {
   GstEnginePipelinePtr CreatePipeline(const QUrl &media_url, const QUrl &stream_url, const QByteArray &gst_url, const qint64 beginning_offset_nanosec, const qint64 end_offset_nanosec, const double ebur128_loudness_normalizing_gain_db);
 
   void FinishPipeline(GstEnginePipelinePtr pipeline);
+  void DetachRecorder(GstEnginePipelinePtr pipeline);
 
   void UpdateScope(int chunk_length);
 
@@ -193,6 +202,8 @@ class GstEngine : public EngineBase, public GstBufferConsumer {
   State delayed_state_;
   bool delayed_state_pause_;
   quint64 delayed_state_offset_nanosec_;
+
+  SharedPtr<GstRecorder> recorder_;
 };
 
 #endif  // GSTENGINE_H

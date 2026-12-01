@@ -50,6 +50,7 @@
 #include "core/enginemetadata.h"
 
 class GstBufferConsumer;
+class GstRecorder;
 struct GstPlayBin;
 
 class GstEnginePipeline : public QObject {
@@ -86,6 +87,9 @@ class GstEnginePipeline : public QObject {
 #ifdef HAVE_SPOTIFY
   void set_spotify_access_token(const QString &spotify_access_token);
 #endif
+
+  // The recorder that receives this pipeline's decoded audio, or nullptr. Thread-safe, can be changed at any time.
+  void set_recorder(SharedPtr<GstRecorder> recorder);
 
   bool Finish();
 
@@ -178,6 +182,7 @@ class GstEnginePipeline : public QObject {
   static GstPadProbeReturn UpstreamEventsProbeCallback(GstPad *pad, GstPadProbeInfo *info, gpointer self);
   static GstPadProbeReturn BufferProbeCallback(GstPad *pad, GstPadProbeInfo *info, gpointer self);
   static GstPadProbeReturn PadProbeCallback(GstPad *pad, GstPadProbeInfo *info, gpointer self);
+  static GstPadProbeReturn RecorderProbeCallback(GstPad *pad, GstPadProbeInfo *info, gpointer self);
   static void ElementAddedCallback(GstBin *bin, GstBin *sub_bin, GstElement *element, gpointer self);
   static void ElementRemovedCallback(GstBin *bin, GstBin *sub_bin, GstElement *element, gpointer self);
   static void PadAddedCallback(GstElement *element, GstPad *pad, gpointer self);
@@ -398,6 +403,7 @@ class GstEnginePipeline : public QObject {
 
   std::optional<gulong> upstream_events_probe_cb_id_;
   std::optional<gulong> buffer_probe_cb_id_;
+  std::optional<gulong> recorder_probe_cb_id_;
   std::optional<gulong> pad_probe_cb_id_;
   std::optional<gulong> element_added_cb_id_;
   std::optional<gulong> element_removed_cb_id_;
@@ -439,6 +445,16 @@ class GstEnginePipeline : public QObject {
   // Tracked here so the destructor can wait for it before unreffing the pipeline, exactly like pending_state_changes_.
   QList<QFuture<gboolean>> pending_pad_send_events_;
   mutable QMutex mutex_pending_pad_send_events_;
+
+  // Recording
+  SharedPtr<GstRecorder> recorder_;
+  QMutex mutex_recorder_;
+  // Only touched from RecorderProbeCallback(), which runs in the single streaming thread of bufferprobe_'s src pad, so these need no locking.
+  // Each new stream (a new track, including gapless transitions) gets a new serial, so the recorder starts a new file for it.
+  QByteArray recorder_stream_id_;
+  quint64 recorder_stream_serial_;
+  QUrl recorder_media_url_;
+  bool recorder_stream_allowed_;
 };
 
 using GstEnginePipelinePtr = QSharedPointer<GstEnginePipeline>;

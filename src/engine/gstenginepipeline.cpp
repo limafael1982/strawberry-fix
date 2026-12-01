@@ -72,6 +72,8 @@
 #include "gstenginepipeline.h"
 #include "gstbusmessageevent.h"
 #include "gstbufferconsumer.h"
+#include "gstrecorder.h"
+#include "recorderutils.h"
 
 using namespace std::chrono_literals;
 using namespace Qt::Literals::StringLiterals;
@@ -203,7 +205,9 @@ GstEnginePipeline::GstEnginePipeline(QObject *parent)
       finished_(false),
       bus_message_generation_(0),
       set_state_async_in_progress_(0),
-      set_state_request_generation_(0) {
+      set_state_request_generation_(0),
+      recorder_stream_serial_(0),
+      recorder_stream_allowed_(false) {
 
   guint version_major = 0, version_minor = 0;
   gst_plugins_base_version(&version_major, &version_minor, nullptr, nullptr);
@@ -378,6 +382,11 @@ void GstEnginePipeline::set_fading_enabled(const bool enabled) {
   fading_enabled_ = enabled;
 }
 
+void GstEnginePipeline::set_recorder(SharedPtr<GstRecorder> recorder) {
+  QMutexLocker l(&mutex_recorder_);
+  recorder_ = recorder;
+}
+
 #ifdef HAVE_SPOTIFY
 void GstEnginePipeline::set_spotify_access_token(const QString &spotify_access_token) {
   QMutexLocker l(&mutex_spotify_access_token_);
@@ -500,6 +509,15 @@ void GstEnginePipeline::DisconnectCallbacks() {
         gst_object_unref(pad);
       }
       buffer_probe_cb_id_.reset();
+    }
+
+    if (recorder_probe_cb_id_.has_value()) {
+      GstPad *pad = gst_element_get_static_pad(bufferprobe_, "src");
+      if (pad) {
+        gst_pad_remove_probe(pad, recorder_probe_cb_id_.value());
+        gst_object_unref(pad);
+      }
+      recorder_probe_cb_id_.reset();
     }
 
     // The pad this probe sits on belongs to playbin's dynamic source pad and disappears when the pipeline goes to NULL, so we can't remove the probe here; just drop the stale ID.
@@ -1041,6 +1059,9 @@ bool GstEnginePipeline::InitAudioBin(QString &error) {
     GstPad *pad = gst_element_get_static_pad(bufferprobe_, "src");
     if (pad) {
       buffer_probe_cb_id_ = gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, BufferProbeCallback, this, nullptr);
+      // The recorder taps the same point as the analyzer: decoded audio before ReplayGain, EBU R 128, equalizer, balance, volume and fading.
+      // The probe is always installed (it only tracks stream starts while recording is off), so recording can be switched on in the middle of a track.
+      recorder_probe_cb_id_ = gst_pad_add_probe(pad, static_cast<GstPadProbeType>(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM), RecorderProbeCallback, this, nullptr);
       gst_object_unref(pad);
     }
   }
@@ -1597,6 +1618,69 @@ GstPadProbeReturn GstEnginePipeline::BufferProbeCallback(GstPad *pad, GstPadProb
       Q_EMIT instance->EndOfStreamReached(instance->id(), false);
     }
   }
+
+  return GST_PAD_PROBE_OK;
+
+}
+
+GstPadProbeReturn GstEnginePipeline::RecorderProbeCallback(GstPad *pad, GstPadProbeInfo *info, gpointer self) {
+
+  GstEnginePipeline *instance = reinterpret_cast<GstEnginePipeline*>(self);
+
+  if (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM) {
+    GstEvent *event = gst_pad_probe_info_get_event(info);
+    if (event && GST_EVENT_TYPE(event) == GST_EVENT_STREAM_START) {
+      const gchar *stream_id = nullptr;
+      gst_event_parse_stream_start(event, &stream_id);
+      const QByteArray id = stream_id ? QByteArray(stream_id) : QByteArray();
+      // Sticky events are re-sent after flushes, so only a different stream ID means a new track.
+      if (instance->recorder_stream_serial_ == 0 || id != instance->recorder_stream_id_) {
+        instance->recorder_stream_id_ = id;
+        ++instance->recorder_stream_serial_;
+        // In a gapless transition this event belongs to the next URL: it passes this pad before it reaches the sink, so before StreamStartMessageReceived() promotes the next URL to current.
+        QUrl media_url;
+        QUrl stream_url;
+        {
+          QMutexLocker lock_url(&instance->mutex_url_);
+          QMutexLocker lock_next_url(&instance->mutex_next_url_);
+          if (instance->next_uri_set_.load() && instance->next_media_url_.isValid()) {
+            media_url = instance->next_media_url_;
+            stream_url = instance->next_stream_url_;
+          }
+          else {
+            media_url = instance->media_url_;
+            stream_url = instance->stream_url_;
+          }
+        }
+        instance->recorder_media_url_ = media_url;
+        instance->recorder_stream_allowed_ = RecorderUtils::IsUrlRecordable(media_url, stream_url);
+      }
+    }
+    return GST_PAD_PROBE_OK;
+  }
+
+  SharedPtr<GstRecorder> recorder;
+  {
+    QMutexLocker l(&instance->mutex_recorder_);
+    recorder = instance->recorder_;
+  }
+  if (!recorder || !recorder->enabled() || instance->recorder_stream_serial_ == 0) {
+    return GST_PAD_PROBE_OK;
+  }
+
+  if (!instance->recorder_stream_allowed_) {
+    recorder->PushBlocked(instance->id(), instance->recorder_stream_serial_, instance->recorder_media_url_);
+    return GST_PAD_PROBE_OK;
+  }
+
+  GstBuffer *buffer = gst_pad_probe_info_get_buffer(info);
+  if (!buffer) return GST_PAD_PROBE_OK;
+
+  GstCaps *caps = gst_pad_get_current_caps(pad);
+  if (!caps) return GST_PAD_PROBE_OK;
+
+  recorder->PushBuffer(instance->id(), instance->recorder_stream_serial_, instance->recorder_media_url_, caps, buffer);
+  gst_caps_unref(caps);
 
   return GST_PAD_PROBE_OK;
 

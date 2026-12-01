@@ -143,6 +143,15 @@ class EngineBase : public QObject {
 
   static const int kScopeSize = 1024;
 
+  // Recording of the played audio to files. The default implementation doesn't support it.
+  virtual bool recording_supported() const { return false; }
+  virtual bool recording_enabled() const { return false; }
+  virtual void SetRecordingEnabled(const bool enabled) { Q_UNUSED(enabled) }
+  virtual void SetRecordingDirectory(const QString &directory) { Q_UNUSED(directory) }
+  virtual QString recording_directory() const { return QString(); }
+  // Tells the recorder which song a URL belongs to, so its file can be named and tagged. Call before handing the URL to Play() or StartPreloading().
+  virtual void SetRecordingSong(const QUrl &media_url, const Song &song) { Q_UNUSED(media_url) Q_UNUSED(song) }
+
   QVariant device() { return device_; }
 
  public Q_SLOTS:
@@ -176,6 +185,12 @@ class EngineBase : public QObject {
   void VolumeChanged(const uint volume);
 
   void Finished();
+
+  void RecordingEnabledChanged(const bool enabled);
+  void RecordingStarted(const QString &filename);
+  void RecordingFinished(const QString &filename);
+  void RecordingBlocked(const QString &message);
+  void RecordingError(const QString &message);
 
  private:
 #ifdef HAVE_SPOTIFY

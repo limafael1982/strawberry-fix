@@ -59,6 +59,10 @@
 #include "gsturl.h"
 #include "gstengine.h"
 #include "gstenginepipeline.h"
+#include "gstrecorder.h"
+#include "recorderutils.h"
+#include "core/settings.h"
+#include "constants/recordersettings.h"
 #include "gstbufferconsumer.h"
 
 using namespace Qt::Literals::StringLiterals;
@@ -116,7 +120,15 @@ GstEngine::GstEngine(SharedPtr<TaskManager> task_manager, QObject *parent)
       discovery_discovered_cb_id_(-1),
       delayed_state_(State::Empty),
       delayed_state_pause_(false),
-      delayed_state_offset_nanosec_(0) {
+      delayed_state_offset_nanosec_(0),
+      recorder_(std::make_shared<GstRecorder>()) {
+
+  // The recorder emits from GStreamer and worker threads; these connections are queued to the engine's thread.
+  QObject::connect(&*recorder_, &GstRecorder::EnabledChanged, this, &EngineBase::RecordingEnabledChanged);
+  QObject::connect(&*recorder_, &GstRecorder::RecordingStarted, this, &EngineBase::RecordingStarted);
+  QObject::connect(&*recorder_, &GstRecorder::RecordingFinished, this, &EngineBase::RecordingFinished);
+  QObject::connect(&*recorder_, &GstRecorder::RecordingBlocked, this, &EngineBase::RecordingBlocked);
+  QObject::connect(&*recorder_, &GstRecorder::RecordingError, this, &EngineBase::RecordingError);
 
   seek_timer_->setSingleShot(true);
   seek_timer_->setInterval(kSeekDelayNanosec / kNsecPerMsec);
@@ -127,6 +139,12 @@ GstEngine::GstEngine(SharedPtr<TaskManager> task_manager, QObject *parent)
 }
 
 GstEngine::~GstEngine() {
+
+  // Finalize the file being recorded before the pipelines go away, so it's properly closed on exit.
+  if (current_pipeline_) {
+    DetachRecorder(current_pipeline_);
+  }
+  recorder_->Shutdown();
 
   current_pipeline_.reset();
 
@@ -534,11 +552,56 @@ void GstEngine::ReloadSettings() {
 
   if (output_.isEmpty()) output_ = QLatin1String(kAutoSink);
 
+  {
+    Settings s;
+    s.beginGroup(RecorderSettings::kSettingsGroup);
+    recorder_->SetDirectory(s.value(RecorderSettings::kDirectory).toString());
+    s.endGroup();
+  }
+
 #ifdef HAVE_SPOTIFY
   if (current_pipeline_ && old_spotify_access_token != spotify_access_token_) {
     current_pipeline_->set_spotify_access_token(spotify_access_token_);
   }
 #endif
+
+}
+
+bool GstEngine::recording_enabled() const {
+  return recorder_->enabled();
+}
+
+void GstEngine::SetRecordingEnabled(const bool enabled) {
+  recorder_->SetEnabled(enabled);
+}
+
+void GstEngine::SetRecordingDirectory(const QString &directory) {
+  recorder_->SetDirectory(directory);
+}
+
+QString GstEngine::recording_directory() const {
+  return recorder_->directory();
+}
+
+void GstEngine::SetRecordingSong(const QUrl &media_url, const Song &song) {
+
+  RecorderUtils::TrackInfo track_info;
+  track_info.title = song.title();
+  track_info.artist = song.artist();
+  track_info.albumartist = song.albumartist();
+  track_info.album = song.album();
+  track_info.genre = song.genre();
+  track_info.track = song.track();
+  track_info.disc = song.disc();
+  track_info.year = song.year();
+  recorder_->SetTrackInfo(media_url, track_info);
+
+}
+
+void GstEngine::DetachRecorder(GstEnginePipelinePtr pipeline) {
+
+  pipeline->set_recorder(nullptr);
+  recorder_->DetachPipeline(pipeline->id());
 
 }
 
@@ -841,6 +904,8 @@ void GstEngine::StartFadeout(GstEnginePipelinePtr pipeline) {
 
   fadeout_pipelines_.insert(pipeline->id(), pipeline);
   pipeline->RemoveAllBufferConsumers();
+  // The track that is fading out ends its recording here, the fade-in of the next one goes to a new file.
+  DetachRecorder(pipeline);
 
   pipeline->StartFader(fadeout_duration_nanosec_, QTimeLine::Backward, QEasingCurve::Linear, true);
   QObject::connect(&*pipeline, &GstEnginePipeline::FaderFinished, this, &GstEngine::FadeoutFinished);
@@ -909,6 +974,8 @@ GstEnginePipelinePtr GstEngine::CreatePipeline() {
   pipeline->set_spotify_access_token(spotify_access_token_);
 #endif
 
+  pipeline->set_recorder(recorder_);
+
   pipeline->AddBufferConsumer(this);
   for (GstBufferConsumer *consumer : std::as_const(buffer_consumers_)) {
     pipeline->AddBufferConsumer(consumer);
@@ -945,6 +1012,8 @@ GstEnginePipelinePtr GstEngine::CreatePipeline(const QUrl &media_url, const QUrl
 void GstEngine::FinishPipeline(GstEnginePipelinePtr pipeline) {
 
   const int pipeline_id = pipeline->id();
+
+  DetachRecorder(pipeline);
 
   QObject::disconnect(&*pipeline, nullptr, this, nullptr);
 

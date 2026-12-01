@@ -65,6 +65,9 @@
 #include <QFrame>
 #include <QItemSelectionModel>
 #include <QLabel>
+#include <QPixmap>
+#include <QFileInfo>
+#include <QSignalBlocker>
 #include <QLayout>
 #include <QSize>
 #include <QSplitter>
@@ -170,6 +173,8 @@
 #include "constants/backendsettings.h"
 #include "constants/collectionsettings.h"
 #include "constants/playlistsettings.h"
+#include "constants/recordersettings.h"
+#include "core/recordicon.h"
 #ifdef HAVE_SUBSONIC
 #  include "constants/subsonicsettings.h"
 #endif
@@ -422,7 +427,10 @@ MainWindow::MainWindow(Application *app,
       exit_count_(0),
       exit_started_(false),
       playlists_loaded_(false),
-      delete_files_(false) {
+      delete_files_(false),
+      action_record_(nullptr),
+      action_recording_folder_(nullptr),
+      label_recording_(nullptr) {
 
   qLog(Debug) << "Starting";
 
@@ -680,6 +688,41 @@ MainWindow::MainWindow(Application *app,
   stop_menu->addAction(ui_->action_stop);
   stop_menu->addAction(ui_->action_stop_after_this_track);
   ui_->stop_button->setMenu(stop_menu);
+
+  // Recording: a checkable toggle, off at every start so nothing is written to disk unless asked for.
+  action_record_ = new QAction(RecordIcon(), tr("&Record playback"), this);
+  action_record_->setCheckable(true);
+  action_record_->setChecked(false);
+  action_record_->setShortcut(QKeySequence(u"Ctrl+Alt+R"_s));
+  action_record_->setToolTip(tr("Save the music that is playing as FLAC files (Spotify, Tidal and Qobuz are never recorded)"));
+  action_record_->setEnabled(app_->player()->engine()->recording_supported());
+  action_recording_folder_ = new QAction(IconLoader::Load(u"configure"_s), tr("Recording &settings..."), this);
+  ui_->menu_music->insertAction(ui_->action_mute, action_record_);
+  ui_->menu_music->insertAction(ui_->action_mute, action_recording_folder_);
+  ui_->menu_music->insertSeparator(ui_->action_mute);
+  stop_menu->addSeparator();
+  stop_menu->addAction(action_record_);
+
+  label_recording_ = new QLabel(this);
+  label_recording_->setTextFormat(Qt::PlainText);
+  label_recording_->hide();
+  ui_->layout_status_bar_internal->insertWidget(1, label_recording_);
+
+  QObject::connect(action_record_, &QAction::toggled, this, &MainWindow::RecordToggled);
+  QObject::connect(action_recording_folder_, &QAction::triggered, this, &MainWindow::ChooseRecordingFolder);
+  QObject::connect(&*app_->player()->engine(), &EngineBase::RecordingEnabledChanged, this, &MainWindow::RecordingEnabledChanged);
+  QObject::connect(&*app_->player()->engine(), &EngineBase::RecordingStarted, this, &MainWindow::RecordingStarted);
+  QObject::connect(&*app_->player()->engine(), &EngineBase::RecordingFinished, this, &MainWindow::RecordingFinished);
+  QObject::connect(&*app_->player()->engine(), &EngineBase::RecordingBlocked, this, &MainWindow::RecordingBlocked);
+  QObject::connect(&*app_->player()->engine(), &EngineBase::RecordingError, this, &MainWindow::ShowErrorDialog);
+
+  {
+    Settings s;
+    s.beginGroup(RecorderSettings::kSettingsGroup);
+    const bool start_enabled = s.value(RecorderSettings::kStartEnabled, RecorderSettings::kDefaultStartEnabled).toBool();
+    s.endGroup();
+    if (start_enabled && action_record_->isEnabled()) action_record_->setChecked(true);
+  }
 
   // Player connections
   QObject::connect(ui_->volume, &VolumeSlider::valueChanged, &*app_->player(), &Player::SetVolumeFromSlider);
@@ -3156,6 +3199,70 @@ void MainWindow::CheckShowErrorDialog() {
   if (isVisible() && !isMinimized() && error_dialog_ && error_dialog_->isVisible() && !error_dialog_->isActiveWindow()) {
     error_dialog_->ShowDialog();
   }
+
+}
+
+void MainWindow::RecordToggled(const bool enabled) {
+
+  app_->player()->engine()->SetRecordingEnabled(enabled);
+
+  if (enabled) {
+    label_recording_->setText(QString(QChar(0x25CF)) + u' ' + tr("REC armed"));
+    label_recording_->setToolTip(tr("Recording to %1").arg(QDir::toNativeSeparators(app_->player()->engine()->recording_directory())));
+    label_recording_->show();
+  }
+  else {
+    label_recording_->hide();
+  }
+
+}
+
+void MainWindow::ChooseRecordingFolder() {
+
+  settings_dialog_->OpenAtPage(SettingsDialog::Page::Recording);
+
+}
+
+void MainWindow::RecordingEnabledChanged(const bool enabled) {
+
+  // The recorder can be switched from the settings page, or switch itself off (e.g. on a write error), so keep the toggle in sync without feeding the change back.
+  if (action_record_->isChecked() != enabled) {
+    const QSignalBlocker blocker(action_record_);
+    action_record_->setChecked(enabled);
+    if (enabled) {
+      label_recording_->setText(QString(QChar(0x25CF)) + u' ' + tr("REC armed"));
+      label_recording_->setToolTip(tr("Recording to %1").arg(QDir::toNativeSeparators(app_->player()->engine()->recording_directory())));
+      label_recording_->show();
+    }
+  }
+  if (!enabled) label_recording_->hide();
+
+}
+
+void MainWindow::RecordingStarted(const QString &filename) {
+
+  if (!action_record_->isChecked()) return;
+  label_recording_->setText(QString(QChar(0x25CF)) + u' ' + tr("REC %1").arg(QFileInfo(filename).completeBaseName()));
+  label_recording_->setToolTip(QDir::toNativeSeparators(filename));
+  label_recording_->show();
+
+}
+
+void MainWindow::RecordingFinished(const QString &filename) {
+
+  qLog(Debug) << "Recording saved to" << filename;
+  if (action_record_->isChecked() && label_recording_->toolTip() == QDir::toNativeSeparators(filename)) {
+    label_recording_->setText(QString(QChar(0x25CF)) + u' ' + tr("REC armed"));
+  }
+
+}
+
+void MainWindow::RecordingBlocked(const QString &message) {
+
+  if (!action_record_->isChecked()) return;
+  label_recording_->setText(tr("REC paused (not recordable)"));
+  label_recording_->setToolTip(message);
+  label_recording_->show();
 
 }
 

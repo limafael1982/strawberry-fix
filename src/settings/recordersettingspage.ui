@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>RecorderSettingsPage</class>
+ <widget class="QWidget" name="RecorderSettingsPage">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>460</width>
+    <height>360</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>Recording</string>
+  </property>
+  <layout class="QVBoxLayout" name="layout_recordersettingspage">
+   <item>
+    <widget class="QGroupBox" name="groupbox_recording">
+     <property name="title">
+      <string>Recording</string>
+     </property>
+     <layout class="QVBoxLayout" name="layout_recording">
+      <item>
+       <widget class="QCheckBox" name="checkbox_enabled">
+        <property name="text">
+         <string>&amp;Record the music that is playing</string>
+        </property>
+        <property name="toolTip">
+         <string>The same switch as Music → Record playback (Ctrl+Alt+R)</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="checkbox_start_enabled">
+        <property name="text">
+         <string>&amp;Start recording when Strawberry starts</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="label_format">
+        <property name="text">
+         <string>Recordings are saved as FLAC (lossless), one file per track, tagged with the track's title, artist and album. Recordings shorter than one second are discarded.</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="groupbox_directory">
+     <property name="title">
+      <string>Save recordings to</string>
+     </property>
+     <layout class="QHBoxLayout" name="layout_directory">
+      <item>
+       <widget class="QLineEdit" name="lineedit_directory"/>
+      </item>
+      <item>
+       <widget class="QPushButton" name="button_browse">
+        <property name="text">
+         <string>&amp;Browse...</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="button_default">
+        <property name="text">
+         <string>&amp;Default</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="label_protected">
+     <property name="text">
+      <string>Spotify, Tidal and Qobuz streams are never recorded, because saving them would bypass their copy protection. Recording pauses while they play and continues with the next local file, CD, Subsonic track or radio stream.</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <spacer name="spacer_bottom">
+     <property name="orientation">
+      <enum>Qt::Vertical</enum>
+     </property>
+     <property name="sizeHint" stdset="0">
+      <size>
+       <width>20</width>
+       <height>40</height>
+      </size>
+     </property>
+    </spacer>
+   </item>
+  </layout>
+ </widget>
+ <tabstops>
+  <tabstop>checkbox_enabled</tabstop>
+  <tabstop>checkbox_start_enabled</tabstop>
+  <tabstop>lineedit_directory</tabstop>
+  <tabstop>button_browse</tabstop>
+  <tabstop>button_default</tabstop>
+ </tabstops>
+ <resources/>
+ <connections/>
+</ui>

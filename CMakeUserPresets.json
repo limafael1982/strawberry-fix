@@ -1,0 +1,50 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "recording-release",
+      "displayName": "Strawberry recording (Release)",
+      "description": "Release build with the recording feature, using C:/strawberry_msvc_x86_64_release.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-rec",
+      "architecture": {
+        "value": "x64",
+        "strategy": "external"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_PREFIX_PATH": "C:/strawberry_msvc_x86_64_release/lib/cmake",
+        "PKG_CONFIG_EXECUTABLE": "C:/strawberry_msvc_x86_64_release/bin/pkg-config.exe",
+        "ICU_ROOT": "C:/strawberry_msvc_x86_64_release",
+        "ENABLE_WIN32_CONSOLE": "ON",
+        "ENABLE_GIO": "OFF",
+        "ENABLE_AUDIOCD": "OFF",
+        "ENABLE_MTP": "OFF",
+        "ENABLE_GPOD": "OFF",
+        "ENABLE_SPOTIFY": "ON",
+        "CMAKE_IGNORE_PATH": "C:/Strawberry/c/bin"
+      },
+      "environment": {
+        "PATH": "C:/strawberry_msvc_x86_64_release/bin;$penv{PATH}",
+        "VSLANG": "1033"
+      },
+      "vendor": {
+        "microsoft.com/VisualStudioSettings/CMake/1.0": {
+          "hostOS": [
+            "Windows"
+          ]
+        }
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "recording-release",
+      "displayName": "Strawberry recording (Release)",
+      "configurePreset": "recording-release",
+      "environment": {
+        "VSLANG": "1033"
+      }
+    }
+  ]
+}
