@@ -301,6 +301,12 @@ void OAuthenticator::Authenticate() {
 
 }
 
+void OAuthenticator::CancelAuthentication() {
+
+  local_redirect_server_.reset();
+
+}
+
 void OAuthenticator::RedirectArrived() {
 
   if (local_redirect_server_.isNull()) {

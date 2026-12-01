@@ -114,6 +114,7 @@ StreamingSearchView::StreamingSearchView(QWidget *parent)
       use_pretty_covers_(true),
       search_type_(StreamingService::SearchType::Artists),
       search_error_(false),
+      awaiting_enter_(false),
       last_search_id_(0),
       searches_next_id_(1) {
 
@@ -194,9 +195,11 @@ void StreamingSearchView::Init(const StreamingServicePtr service, const SharedPt
   QObject::connect(ui_->radiobutton_search_artists, &QRadioButton::clicked, this, &StreamingSearchView::SearchArtistsClicked);
   QObject::connect(ui_->radiobutton_search_albums, &QRadioButton::clicked, this, &StreamingSearchView::SearchAlbumsClicked);
   QObject::connect(ui_->radiobutton_search_songs, &QRadioButton::clicked, this, &StreamingSearchView::SearchSongsClicked);
+  QObject::connect(ui_->radiobutton_search_playlists, &QRadioButton::clicked, this, &StreamingSearchView::SearchPlaylistsClicked);
+  ui_->radiobutton_search_playlists->setVisible(service_->supports_playlist_search());
   QObject::connect(group_by_actions_, &QActionGroup::triggered, this, &StreamingSearchView::GroupByClicked);
 
-  QObject::connect(ui_->search, &SearchField::textChanged, this, &StreamingSearchView::TextEdited);
+  QObject::connect(ui_->search, &SearchField::textChanged, this, &StreamingSearchView::TextChanged);
   QObject::connect(ui_->results, &AutoExpandingTreeView::AddToPlaylistSignal, this, &StreamingSearchView::AddToPlaylist);
   QObject::connect(ui_->results, &AutoExpandingTreeView::FocusOnFilterSignal, this, &StreamingSearchView::FocusOnFilter);
 
@@ -236,6 +239,15 @@ void StreamingSearchView::ReloadSettings() {
       break;
     case StreamingService::SearchType::Songs:
       ui_->radiobutton_search_songs->setChecked(true);
+      break;
+    case StreamingService::SearchType::Playlists:
+      if (service_->supports_playlist_search()) {
+        ui_->radiobutton_search_playlists->setChecked(true);
+      }
+      else {
+        search_type_ = StreamingService::SearchType::Artists;
+        ui_->radiobutton_search_artists->setChecked(true);
+      }
       break;
   }
 
@@ -389,11 +401,21 @@ void StreamingSearchView::StartSearch(const QString &query) {
 
 }
 
+void StreamingSearchView::TextChanged(const QString &text) {
+
+  // Services that search on Enter only react here when the field is cleared, so the old results go away.
+  if (service_->search_on_enter() && !text.trimmed().isEmpty()) return;
+
+  TextEdited(text);
+
+}
+
 void StreamingSearchView::TextEdited(const QString &text) {
 
   const QString trimmed(text.trimmed());
 
   search_error_ = false;
+  awaiting_enter_ = false;
   cover_loader_tasks_.clear();
 
   // Add results to the back model, switch models after some delay.
@@ -408,7 +430,7 @@ void StreamingSearchView::TextEdited(const QString &text) {
   // If text query is empty, don't start a new search
   if (trimmed.isEmpty()) {
     last_search_id_ = -1;
-    ui_->label_helptext->setText(tr("Enter search terms above to find music"));
+    ui_->label_helptext->setText(service_->search_on_enter() ? tr("Enter search terms above and press Enter to find music") : tr("Enter search terms above to find music"));
     ui_->label_status->clear();
     ui_->progressbar->hide();
     ui_->progressbar->reset();
@@ -429,7 +451,7 @@ void StreamingSearchView::SwapModels() {
 
   ui_->results->setModel(front_proxy_);
 
-  if (ui_->search->text().trimmed().isEmpty() || search_error_) {
+  if (ui_->search->text().trimmed().isEmpty() || search_error_ || awaiting_enter_) {
     ui_->results_stack->setCurrentWidget(ui_->help_page);
   }
   else {
@@ -705,11 +727,8 @@ void StreamingSearchView::SetGroupBy(const CollectionModel::Grouping g) {
   // Clear requests: changing "group by" on the models will cause all the items to be removed/added again,
   // so all the QModelIndex here will become invalid. New requests will be created for those
   // songs when they will be displayed again anyway (when StreamingSearchItemDelegate::paint will call LazyLoadAlbumCover)
-  cover_loader_tasks_.clear();
-
-  // Update the models
-  front_model_->SetGroupBy(g, true);
-  back_model_->SetGroupBy(g, false);
+  user_group_by_ = g;
+  ApplyModelGrouping();
 
   // Save the setting
   Settings s;
@@ -736,6 +755,18 @@ void StreamingSearchView::SetGroupBy(const CollectionModel::Grouping g) {
 
 }
 
+void StreamingSearchView::ApplyModelGrouping() {
+
+  cover_loader_tasks_.clear();
+
+  // Playlist results are listed by playlist (the album of each song holds the playlist name), whatever "group by" the user picked for the other searches.
+  const CollectionModel::Grouping g = search_type_ == StreamingService::SearchType::Playlists ? CollectionModel::Grouping(CollectionModel::GroupBy::Album) : user_group_by_;
+
+  front_model_->SetGroupBy(g, true);
+  back_model_->SetGroupBy(g, false);
+
+}
+
 void StreamingSearchView::SearchArtistsClicked(const bool checked) {
   Q_UNUSED(checked)
   SetSearchType(StreamingService::SearchType::Artists);
@@ -751,14 +782,41 @@ void StreamingSearchView::SearchSongsClicked(const bool checked) {
   SetSearchType(StreamingService::SearchType::Songs);
 }
 
+void StreamingSearchView::SearchPlaylistsClicked(const bool checked) {
+  Q_UNUSED(checked)
+  SetSearchType(StreamingService::SearchType::Playlists);
+}
+
 void StreamingSearchView::SetSearchType(const StreamingService::SearchType type) {
 
+  const bool grouping_changes = (search_type_ == StreamingService::SearchType::Playlists) != (type == StreamingService::SearchType::Playlists);
   search_type_ = type;
+  if (grouping_changes) ApplyModelGrouping();
 
   Settings s;
   s.beginGroup(service_->settings_group());
   s.setValue(kSearchType, static_cast<int>(search_type_));
   s.endGroup();
+
+  if (service_->search_on_enter() && !ui_->search->text().trimmed().isEmpty()) {
+    // The search type only takes effect with the next Enter: switching it must not send anything to the service, just drop the old results.
+    CancelSearch(last_search_id_);
+    last_search_id_ = -1;
+    cover_loader_tasks_.clear();
+    search_error_ = false;
+    awaiting_enter_ = true;
+
+    back_model_->Clear();
+    current_model_ = back_model_;
+    current_proxy_ = back_proxy_;
+    swap_models_timer_->start();
+
+    ui_->label_helptext->setText(tr("Press Enter to search"));
+    ui_->label_status->clear();
+    ui_->progressbar->hide();
+    ui_->progressbar->reset();
+    return;
+  }
 
   TextEdited(ui_->search->text());
 

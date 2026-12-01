@@ -58,6 +58,13 @@ SpotifySettingsPage::SpotifySettingsPage(SettingsDialog *dialog, const SharedPtr
   QObject::connect(ui_->button_login, &QPushButton::clicked, this, &SpotifySettingsPage::LoginClicked);
   QObject::connect(ui_->login_state, &LoginStateWidget::LogoutClicked, this, &SpotifySettingsPage::LogoutClicked);
 
+  QObject::connect(ui_->button_authenticate_search_user, &QPushButton::clicked, this, &SpotifySettingsPage::SearchUserClicked);
+  QObject::connect(ui_->login_state_search_user, &LoginStateWidget::LogoutClicked, this, &SpotifySettingsPage::SearchUserLogoutClicked);
+  QObject::connect(&*service_, &SpotifyService::SearchUserAuthenticationFinished, this, &SpotifySettingsPage::SearchUserAuthenticationFinished);
+  QObject::connect(ui_->login_state_search, &LoginStateWidget::LogoutClicked, this, &SpotifySettingsPage::SearchLogoutClicked);
+  QObject::connect(ui_->button_authenticate_search, &QPushButton::clicked, this, &SpotifySettingsPage::AuthenticateSearchClicked);
+  QObject::connect(&*service_, &SpotifyService::SearchAuthenticationFinished, this, &SpotifySettingsPage::SearchAuthenticationFinished);
+
   QObject::connect(this, &SpotifySettingsPage::Authorize, &*service_, &SpotifyService::Authenticate);
 
   QObject::connect(&*service_, &StreamingService::LoginFailure, this, &SpotifySettingsPage::LoginFailure);
@@ -108,6 +115,8 @@ void SpotifySettingsPage::Load() {
   s.endGroup();
 
   if (service_->authenticated()) ui_->login_state->SetLoggedIn(LoginStateWidget::State::LoggedIn);
+  ui_->login_state_search_user->SetLoggedIn(service_->search_user_authenticated() ? LoginStateWidget::State::LoggedIn : LoginStateWidget::State::LoggedOut);
+  ui_->login_state_search->SetLoggedIn(service_->search_authenticated() ? LoginStateWidget::State::LoggedIn : LoginStateWidget::State::LoggedOut);
 
   Init(ui_->layout_spotifysettingspage->parentWidget());
 
@@ -148,6 +157,67 @@ bool SpotifySettingsPage::eventFilter(QObject *object, QEvent *event) {
   }
 
   return SettingsPage::eventFilter(object, event);
+
+}
+
+void SpotifySettingsPage::AuthenticateSearchClicked() {
+
+  Settings s;
+  s.beginGroup(kSettingsGroup);
+  s.setValue(kSearchClientId, ui_->search_client_id->text().trimmed());
+  s.setValue(kSearchClientSecret, ui_->search_client_secret->text().trimmed());
+  s.endGroup();
+
+  ui_->button_authenticate_search->setEnabled(false);
+  ui_->label_search_status->clear();
+  ui_->login_state_search->SetLoggedIn(LoginStateWidget::State::LoginInProgress);
+  service_->AuthenticateSearch(ui_->search_client_id->text(), ui_->search_client_secret->text());
+
+}
+
+void SpotifySettingsPage::SearchAuthenticationFinished(const bool success, const QString &error) {
+
+  ui_->button_authenticate_search->setEnabled(true);
+  ui_->login_state_search->SetLoggedIn(success ? LoginStateWidget::State::LoggedIn : LoginStateWidget::State::LoggedOut);
+  ui_->label_search_status->setText(success ? QString() : tr("Search authentication failed: %1").arg(error));
+}
+
+void SpotifySettingsPage::SearchUserClicked() {
+
+  Settings s;
+  s.beginGroup(kSettingsGroup);
+  s.setValue(kSearchClientId, ui_->search_client_id->text().trimmed());
+  s.setValue(kSearchClientSecret, ui_->search_client_secret->text().trimmed());
+  s.endGroup();
+
+  ui_->button_authenticate_search_user->setEnabled(false);
+  ui_->label_search_status->clear();
+  ui_->login_state_search_user->SetLoggedIn(LoginStateWidget::State::LoginInProgress);
+  service_->AuthenticateSearchUser(ui_->search_client_id->text(), ui_->search_client_secret->text());
+
+}
+
+void SpotifySettingsPage::SearchUserAuthenticationFinished(const bool success, const QString &error) {
+
+  ui_->button_authenticate_search_user->setEnabled(true);
+  ui_->login_state_search_user->SetLoggedIn(success ? LoginStateWidget::State::LoggedIn : LoginStateWidget::State::LoggedOut);
+  ui_->label_search_status->setText(success ? QString() : tr("Sign in failed: %1").arg(error.isEmpty() ? tr("unknown error") : error));
+
+}
+
+void SpotifySettingsPage::SearchUserLogoutClicked() {
+
+  service_->ClearSearchUserSession();
+  ui_->button_authenticate_search_user->setEnabled(true);
+  ui_->login_state_search_user->SetLoggedIn(LoginStateWidget::State::LoggedOut);
+
+}
+
+void SpotifySettingsPage::SearchLogoutClicked() {
+
+  service_->ClearSearchSession();
+  ui_->button_authenticate_search->setEnabled(true);
+  ui_->login_state_search->SetLoggedIn(LoginStateWidget::State::LoggedOut);
 
 }
 

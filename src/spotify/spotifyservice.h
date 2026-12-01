@@ -66,6 +66,8 @@ class SpotifyService : public StreamingService {
   void ReloadSettings() override;
 
   int Search(const QString &text, const SearchType type) override;
+  bool search_on_enter() const override { return true; }
+  bool supports_playlist_search() const override { return true; }
   void CancelSearch() override;
 
   int artistssearchlimit() const { return artistssearchlimit_; }
@@ -79,6 +81,8 @@ class SpotifyService : public StreamingService {
   QByteArray authorization_header() const;
 
   bool search_authenticated() const;
+  bool search_user_authenticated() const;
+  QByteArray search_user_authorization_header() const;
   QByteArray search_authorization_header() const;
 
   SharedPtr<CollectionBackend> artists_collection_backend() override { return artists_collection_backend_; }
@@ -95,11 +99,17 @@ class SpotifyService : public StreamingService {
 
  Q_SIGNALS:
   void UpdateSpotifyAccessToken(const QString &access_token);
+  void SearchAuthenticationFinished(const bool success, const QString &error);
+  void SearchUserAuthenticationFinished(const bool success, const QString &error);
 
  public Q_SLOTS:
   void Authenticate();
   void ClearSession();
   void ClearSearchSession();
+  void AuthenticateSearch(const QString &client_id, const QString &client_secret);
+  void ReauthenticateSearch();
+  void AuthenticateSearchUser(const QString &client_id, const QString &client_secret);
+  void ClearSearchUserSession();
   void GetArtists() override;
   void GetAlbums() override;
   void GetSongs() override;
@@ -111,6 +121,7 @@ class SpotifyService : public StreamingService {
   void ExitReceived();
   void OAuthFinished(const bool success, const QString &error = QString());
   void SearchOAuthFinished(const bool success, const QString &error = QString());
+  void SearchUserOAuthFinished(const bool success, const QString &error = QString());
   void StartSearch();
   void ArtistsResultsReceived(const int id, const SongMap &songs, const QString &error);
   void AlbumsResultsReceived(const int id, const SongMap &songs, const QString &error);
@@ -136,7 +147,9 @@ class SpotifyService : public StreamingService {
 
   OAuthenticator *oauth_;
   OAuthenticator *oauth_search_;
+  OAuthenticator *oauth_search_user_;
   QTimer *timer_search_token_;
+  QTimer *timer_search_user_timeout_;
 
   QString search_client_id_;
   QString search_client_secret_;

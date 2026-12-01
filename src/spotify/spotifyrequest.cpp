@@ -53,7 +53,17 @@ constexpr int kMaxConcurrentSongsRequests = 1;
 constexpr int kMaxConcurrentArtistAlbumsRequests = 1;
 constexpr int kMaxConcurrentAlbumSongsRequests = 1;
 constexpr int kMaxConcurrentAlbumCoverRequests = 10;
+constexpr int kMaxConcurrentArtistTracksRequests = 1;
+constexpr int kMaxConcurrentPlaylistsRequests = 1;
+constexpr int kMaxConcurrentPlaylistItemsRequests = 1;
 constexpr int kFlushRequestsDelay = 200;
+// Spotify only accepts up to 10 results per search request since February 2026.
+constexpr int kMaxSearchLimit = 10;
+// Every playlist found costs one more request to get its tracks, so only the first few are opened.
+constexpr int kMaxMatchedPlaylists = 25;
+constexpr int kPlaylistItemsLimit = 50;
+
+int SearchLimit(const int configured) { return (configured <= 0 || configured > kMaxSearchLimit) ? kMaxSearchLimit : configured; }
 }  // namespace
 
 SpotifyRequest::SpotifyRequest(SpotifyService *service, const SharedPtr<NetworkAccessManager> network, const Type type, QObject *parent)
@@ -89,6 +99,10 @@ SpotifyRequest::SpotifyRequest(SpotifyService *service, const SharedPtr<NetworkA
       album_songs_requests_total_(0),
       album_songs_total_(0),
       album_songs_received_(0),
+      artist_tracks_requests_active_(0),
+      playlists_requests_active_(0),
+      playlists_matched_(0),
+      playlist_items_requests_active_(0),
       album_covers_requests_total_(0),
       album_covers_requests_active_(0),
       album_covers_requests_received_(0),
@@ -99,6 +113,7 @@ SpotifyRequest::SpotifyRequest(SpotifyService *service, const SharedPtr<NetworkA
   QObject::connect(timer_flush_requests_, &QTimer::timeout, this, &SpotifyRequest::FlushRequests);
 
   set_use_search_credentials(type == Type::SearchArtists || type == Type::SearchAlbums || type == Type::SearchSongs);
+  set_use_search_user(type == Type::SearchPlaylists);
 
 }
 
@@ -135,6 +150,9 @@ void SpotifyRequest::Process() {
       break;
     case Type::SearchSongs:
       SongsSearch();
+      break;
+    case Type::SearchPlaylists:
+      PlaylistsSearch();
       break;
     default:
       Error(u"Invalid query type."_s);
@@ -175,6 +193,21 @@ void SpotifyRequest::FlushRequests() {
 
   if (!songs_requests_queue_.isEmpty()) {
     FlushSongsRequests();
+    return;
+  }
+
+  if (!playlists_requests_queue_.isEmpty()) {
+    FlushPlaylistsRequests();
+    return;
+  }
+
+  if (!playlist_items_requests_queue_.isEmpty()) {
+    FlushPlaylistItemsRequests();
+    return;
+  }
+
+  if (!artist_tracks_requests_queue_.isEmpty()) {
+    FlushArtistTracksRequests();
     return;
   }
 
@@ -364,7 +397,7 @@ void SpotifyRequest::ArtistsSearch() {
 
 void SpotifyRequest::AddArtistsSearchRequest(const int offset) {
 
-  AddArtistsRequest(offset, service_->artistssearchlimit());
+  AddArtistsRequest(offset, SearchLimit(service_->artistssearchlimit()));
 
 }
 
@@ -378,7 +411,7 @@ void SpotifyRequest::AlbumsSearch() {
 
 void SpotifyRequest::AddAlbumsSearchRequest(const int offset) {
 
-  AddAlbumsRequest(offset, service_->albumssearchlimit());
+  AddAlbumsRequest(offset, SearchLimit(service_->albumssearchlimit()));
 
 }
 
@@ -392,7 +425,7 @@ void SpotifyRequest::SongsSearch() {
 
 void SpotifyRequest::AddSongsSearchRequest(const int offset) {
 
-  AddSongsRequest(offset, service_->songssearchlimit());
+  AddSongsRequest(offset, SearchLimit(service_->songssearchlimit()));
 
 }
 
@@ -430,17 +463,16 @@ void SpotifyRequest::ArtistsReplyReceived(QNetworkReply *reply, const int limit_
   }
   const QJsonObject obj_artists = json_object["artists"_L1].toObject();
 
-  if (!obj_artists.contains("limit"_L1) ||
-      !obj_artists.contains("total"_L1) ||
-      !obj_artists.contains("items"_L1)) {
+  if (!obj_artists.contains("items"_L1)) {
     Error(u"Json object missing values."_s, obj_artists);
     return;
   }
 
+  // "limit", "offset" and "total" can be missing from search replies for apps in development mode.
   if (obj_artists.contains("offset"_L1)) {
     offset = obj_artists["offset"_L1].toInt();
   }
-  const int artists_total = obj_artists["total"_L1].toInt();
+  const int artists_total = obj_artists["total"_L1].toInt(offset_requested + static_cast<int>(obj_artists["items"_L1].toArray().count()));
 
   if (offset_requested == 0) {
     artists_total_ = artists_total;
@@ -504,6 +536,16 @@ void SpotifyRequest::ArtistsReplyReceived(QNetworkReply *reply, const int limit_
       if (!array_genres.isEmpty()) {
         genre = array_genres.first().toString();
       }
+    }
+
+    if (type_ == Type::SearchArtists) {
+      // One search request per artist for its tracks, instead of fetching all of the artist's albums and then the tracks of every album.
+      Artist found_artist;
+      found_artist.artist_id = artist_id;
+      found_artist.artist = artist;
+      found_artist.genre = genre;
+      AddArtistTracksRequest(found_artist);
+      continue;
     }
 
     if (artist_albums_requests_pending_.contains(artist_id)) continue;
@@ -635,16 +677,14 @@ void SpotifyRequest::AlbumsReceived(QNetworkReply *reply, const Artist &artist_a
     json_object = json_object["tracks"_L1].toObject();
   }
 
-  if (!json_object.contains("limit"_L1) ||
-      !json_object.contains("offset"_L1) ||
-      !json_object.contains("total"_L1) ||
-      !json_object.contains("items"_L1)) {
+  if (!json_object.contains("items"_L1)) {
     Error(u"Json object missing values."_s, json_object);
     return;
   }
 
-  offset = json_object["offset"_L1].toInt();
-  albums_total = json_object["total"_L1].toInt();
+  // "limit", "offset" and "total" can be missing from search replies for apps in development mode.
+  offset = json_object["offset"_L1].toInt(offset_requested);
+  albums_total = json_object["total"_L1].toInt(offset_requested + static_cast<int>(json_object["items"_L1].toArray().count()));
 
   if (type_ == Type::FavouriteAlbums || type_ == Type::SearchAlbums) {
     albums_total_ = albums_total;
@@ -946,16 +986,14 @@ void SpotifyRequest::SongsReceived(QNetworkReply *reply, const Artist &artist, c
     json_object = json_object["tracks"_L1].toObject();
   }
 
-  if (!json_object.contains("limit"_L1) ||
-      !json_object.contains("offset"_L1) ||
-      !json_object.contains("total"_L1) ||
-      !json_object.contains("items"_L1)) {
+  if (!json_object.contains("items"_L1)) {
     Error(u"Json object missing values."_s, json_object);
     return;
   }
 
-  const int offset = json_object["offset"_L1].toInt();
-  songs_total = json_object["total"_L1].toInt();
+  // "limit", "offset" and "total" can be missing from search replies for apps in development mode.
+  const int offset = json_object["offset"_L1].toInt(offset_requested);
+  songs_total = json_object["total"_L1].toInt(offset_requested + static_cast<int>(json_object["items"_L1].toArray().count()));
 
   if (type_ == Type::FavouriteSongs || type_ == Type::SearchSongs) {
     songs_total_ = songs_total;
@@ -991,6 +1029,11 @@ void SpotifyRequest::SongsReceived(QNetworkReply *reply, const Artist &artist, c
     }
     QJsonObject object_item = value_item.toObject();
 
+    ++songs_received;
+
+    // Playlists can contain removed tracks (null items), which there is nothing to show for.
+    if ((object_item.contains("item"_L1) && object_item["item"_L1].isNull()) || (object_item.contains("track"_L1) && object_item["track"_L1].isNull())) continue;
+
     if (object_item.contains("item"_L1) && object_item["item"_L1].isObject()) {
       object_item = object_item["item"_L1].toObject();
     }
@@ -999,10 +1042,21 @@ void SpotifyRequest::SongsReceived(QNetworkReply *reply, const Artist &artist, c
       object_item = object_item["track"_L1].toObject();
     }
 
-    ++songs_received;
+    // Podcast episodes in playlists can't be played here.
+    if (object_item.contains("type"_L1) && object_item["type"_L1].toString() != "track"_L1) continue;
+
     Song song(Song::Source::Spotify);
     ParseSong(song, object_item, artist, album);
     if (!song.is_valid()) continue;
+
+    if (type_ == Type::SearchPlaylists) {
+      // The tracks are grouped by playlist: the playlist takes the place of the album and its owner the place of the album artist.
+      song.set_albumartist(artist.artist);
+      song.set_album(album.album);
+      song.set_album_id(album.album_id);
+      song.set_track(offset_requested + songs_received);
+      song.set_disc(0);
+    }
     if (song.disc() >= 2) multidisc = true;
     if (song.is_compilation()) compilation = true;
     songs << song;
@@ -1011,7 +1065,13 @@ void SpotifyRequest::SongsReceived(QNetworkReply *reply, const Artist &artist, c
   for (Song song : std::as_const(songs)) {
     if (compilation) song.set_compilation_detected(true);
     if (!multidisc) song.set_disc(0);
-    songs_.insert(song.song_id(), song);
+    // The same track can be in several playlists, or twice in one, so a playlist song is keyed by its place in the playlist.
+    if (type_ == Type::SearchPlaylists) {
+      songs_.insert(album.album_id + QLatin1Char(':') + QString::number(song.track()), song);
+    }
+    else {
+      songs_.insert(song.song_id(), song);
+    }
   }
 
   if (type_ == Type::FavouriteSongs || type_ == Type::SearchSongs) {
@@ -1025,7 +1085,13 @@ void SpotifyRequest::SongsFinishCheck(const Artist &artist, const Album &album, 
 
   if (finished_) return;
 
-  if (songs_received > 0 && (limit == 0 || limit > songs_received)) {
+  // A playlist is read page by page until its last track.
+  if (type_ == Type::SearchPlaylists && songs_received > 0 && offset + songs_received < songs_total && offset + songs_received < 5000) {
+    AddPlaylistItemsRequest(artist, album, offset + songs_received);
+  }
+
+  // Artist and playlist searches only take the first page of tracks of every artist or playlist, to keep the number of requests down.
+  if (songs_received > 0 && (limit == 0 || limit > songs_received) && type_ != Type::SearchArtists && type_ != Type::SearchPlaylists) {
     int offset_next = offset + songs_received;
     if (offset_next > 0 && offset_next < songs_total) {
       switch (type_) {
@@ -1347,6 +1413,9 @@ void SpotifyRequest::FinishCheck() {
       artist_albums_requests_queue_.isEmpty() &&
       album_songs_requests_queue_.isEmpty() &&
       album_cover_requests_queue_.isEmpty() &&
+      artist_tracks_requests_queue_.isEmpty() &&
+      playlists_requests_queue_.isEmpty() &&
+      playlist_items_requests_queue_.isEmpty() &&
       artist_albums_requests_pending_.isEmpty() &&
       album_songs_requests_pending_.isEmpty() &&
       album_covers_requests_sent_.isEmpty() &&
@@ -1355,6 +1424,9 @@ void SpotifyRequest::FinishCheck() {
       songs_requests_active_ <= 0 &&
       artist_albums_requests_active_ <= 0 &&
       album_songs_requests_active_ <= 0 &&
+      artist_tracks_requests_active_ <= 0 &&
+      playlists_requests_active_ <= 0 &&
+      playlist_items_requests_active_ <= 0 &&
       album_covers_requests_active_ <= 0) {
     if (timer_flush_requests_->isActive()) {
       timer_flush_requests_->stop();
@@ -1395,6 +1467,262 @@ void SpotifyRequest::Error(const QString &error_message, const QVariant &debug_o
   }
 
   error_ = error_message;
+
+  if (type_ == Type::SearchPlaylists && last_http_status() == 403) {
+    error_ = tr("Spotify refused to give the tracks of a playlist (HTTP 403).");
+  }
+
+  // Once Spotify says the quota is used up, every further request would only fail too, so drop what is still queued.
+  if (rate_limited()) {
+    AbortQueues();
+  }
+
+}
+
+void SpotifyRequest::AbortQueues() {
+
+  artists_requests_queue_.clear();
+  albums_requests_queue_.clear();
+  songs_requests_queue_.clear();
+  artist_albums_requests_queue_.clear();
+  album_songs_requests_queue_.clear();
+  album_cover_requests_queue_.clear();
+  artist_tracks_requests_queue_.clear();
+  playlists_requests_queue_.clear();
+  playlist_items_requests_queue_.clear();
+  artist_albums_requests_pending_.clear();
+  album_songs_requests_pending_.clear();
+
+}
+
+void SpotifyRequest::AddArtistTracksRequest(const Artist &artist) {
+
+  artist_tracks_requests_queue_.enqueue(artist);
+
+  StartRequests();
+
+}
+
+void SpotifyRequest::FlushArtistTracksRequests() {
+
+  while (!artist_tracks_requests_queue_.isEmpty() && artist_tracks_requests_active_ < kMaxConcurrentArtistTracksRequests) {
+
+    const Artist artist = artist_tracks_requests_queue_.dequeue();
+    ++artist_tracks_requests_active_;
+
+    QString name = artist.artist;
+    name.remove(u'"');
+    const int limit = SearchLimit(service_->songssearchlimit());
+
+    ParamList parameters = ParamList() << Param(u"type"_s, u"track"_s) << Param(u"q"_s, QStringLiteral("artist:\"%1\"").arg(name)) << Param(u"limit"_s, QString::number(limit));
+    QNetworkReply *reply = CreateRequest(u"search"_s, parameters);
+    QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, artist, limit]() { ArtistTracksReplyReceived(reply, artist, limit); });
+
+  }
+
+}
+
+void SpotifyRequest::ArtistTracksReplyReceived(QNetworkReply *reply, const Artist &artist, const int limit_requested) {
+
+  --artist_tracks_requests_active_;
+  SongsReceived(reply, artist, Album(), limit_requested, 0);
+
+}
+
+void SpotifyRequest::PlaylistsSearch() {
+
+  Q_EMIT UpdateStatus(query_id_, tr("Searching..."));
+
+  // The id of the user comes first: playlists found by the search are only kept when they belong to the user.
+  Request user_request;
+  user_request.kind = 2;
+  playlists_requests_queue_.enqueue(user_request);
+
+  Request request;
+  request.limit = 50;
+  playlists_requests_queue_.enqueue(request);
+
+  StartRequests();
+
+}
+
+void SpotifyRequest::FlushPlaylistsRequests() {
+
+  while (!playlists_requests_queue_.isEmpty() && playlists_requests_active_ < kMaxConcurrentPlaylistsRequests) {
+
+    const Request request = playlists_requests_queue_.dequeue();
+    ++playlists_requests_active_;
+
+    if (request.kind == 2) {
+      QNetworkReply *reply = CreateRequest(u"me"_s, ParamList());
+      QObject::connect(reply, &QNetworkReply::finished, this, [this, reply]() { UserReplyReceived(reply); });
+    }
+    else if (request.kind == 1) {
+      // Playlists inside a folder of the user are not in the list of the user, but the search finds them.
+      ParamList parameters = ParamList() << Param(u"type"_s, u"playlist"_s) << Param(u"q"_s, search_text_) << Param(u"limit"_s, QString::number(request.limit)) << Param(u"offset"_s, QString::number(request.offset));
+      QNetworkReply *reply = CreateRequest(u"search"_s, parameters);
+      QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, request]() { PlaylistsReplyReceived(reply, request.offset, true); });
+    }
+    else {
+      // The playlists of the signed in user: the list is filtered by name here.
+      ParamList parameters = ParamList() << Param(u"limit"_s, QString::number(request.limit)) << Param(u"offset"_s, QString::number(request.offset));
+      QNetworkReply *reply = CreateRequest(u"me/playlists"_s, parameters);
+      QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, request]() { PlaylistsReplyReceived(reply, request.offset, false); });
+    }
+
+  }
+
+}
+
+void SpotifyRequest::UserReplyReceived(QNetworkReply *reply) {
+
+  if (!replies_.contains(reply)) return;
+  replies_.removeAll(reply);
+  QObject::disconnect(reply, nullptr, this, nullptr);
+  reply->deleteLater();
+
+  const JsonObjectResult json_object_result = ParseJsonObject(reply);
+
+  --playlists_requests_active_;
+
+  if (finished_) return;
+
+  const QScopeGuard finish_check = qScopeGuard([this]() { FinishCheck(); });
+
+  // Without the id the search is skipped, the list of the user still works.
+  if (!json_object_result.success()) return;
+
+  search_user_id_ = json_object_result.json_object["id"_L1].toString();
+  if (search_user_id_.isEmpty()) return;
+
+  Request request;
+  request.kind = 1;
+  request.limit = 10;
+  playlists_requests_queue_.enqueue(request);
+  StartRequests();
+
+}
+
+void SpotifyRequest::PlaylistsReplyReceived(QNetworkReply *reply, const int offset, const bool search) {
+
+  if (!replies_.contains(reply)) return;
+  replies_.removeAll(reply);
+  QObject::disconnect(reply, nullptr, this, nullptr);
+  reply->deleteLater();
+
+  const JsonObjectResult json_object_result = ParseJsonObject(reply);
+
+  --playlists_requests_active_;
+
+  if (finished_) return;
+
+  const QScopeGuard finish_check = qScopeGuard([this]() { FinishCheck(); });
+
+  if (!json_object_result.success()) {
+    Error(json_object_result.error_message);
+    return;
+  }
+
+  QJsonObject json_object = json_object_result.json_object;
+  if (json_object.isEmpty()) {
+    no_results_ = true;
+    return;
+  }
+
+  // A search reply has the playlists in "playlists".
+  if (json_object.contains("playlists"_L1) && json_object["playlists"_L1].isObject()) {
+    json_object = json_object["playlists"_L1].toObject();
+  }
+
+  const JsonArrayResult json_array_result = GetJsonArray(json_object, u"items"_s);
+  if (!json_array_result.success()) {
+    Error(json_array_result.error_message);
+    return;
+  }
+
+  int playlists_found = 0;
+  const QJsonArray &array_items = json_array_result.json_array;
+  for (const QJsonValue &value_item : array_items) {
+
+    if (!value_item.isObject()) continue;  // Search replies can contain null entries.
+    const QJsonObject object_item = value_item.toObject();
+    if (!object_item.contains("id"_L1) || !object_item.contains("name"_L1)) continue;
+    if (playlists_matched_ >= kMaxMatchedPlaylists) break;
+    if (!object_item["name"_L1].toString().contains(search_text_.trimmed(), Qt::CaseInsensitive)) continue;
+    if (search && object_item["owner"_L1].toObject()["id"_L1].toString() != search_user_id_) continue;
+    if (playlists_seen_.contains(object_item["id"_L1].toString())) continue;
+    playlists_seen_.insert(object_item["id"_L1].toString());
+
+    Album playlist;
+    playlist.album_id = object_item["id"_L1].toString();
+    playlist.album = object_item["name"_L1].toString();
+    if (playlist.album_id.isEmpty() || playlist.album.isEmpty()) continue;
+
+    Artist owner;
+    if (object_item.contains("owner"_L1) && object_item["owner"_L1].isObject()) {
+      const QJsonObject object_owner = object_item["owner"_L1].toObject();
+      owner.artist_id = object_owner["id"_L1].toString();
+      owner.artist = object_owner["display_name"_L1].toString();
+      if (owner.artist.isEmpty()) owner.artist = owner.artist_id;
+    }
+
+    AddPlaylistItemsRequest(owner, playlist);
+    ++playlists_found;
+    ++playlists_matched_;
+
+  }
+
+  // Spotify hands the playlists out in pages: keep reading until the last one, so a playlist further down the list is found too.
+  // Spotify can hand out fewer playlists than asked for per page, so "next" decides, and a full page when it is missing.
+  const int page_limit = search ? 10 : 50;
+  const int page_size = static_cast<int>(array_items.count());
+  const bool has_next = json_object.contains("next"_L1) ? (json_object["next"_L1].isString() && !json_object["next"_L1].toString().isEmpty()) : page_size >= page_limit;
+  if (page_size > 0 && has_next && offset + page_size < (search ? 40 : 2000) && playlists_matched_ < kMaxMatchedPlaylists) {
+    Request request;
+    request.kind = search ? 1 : 0;
+    request.offset = offset + page_size;
+    request.limit = page_limit;
+    playlists_requests_queue_.enqueue(request);
+    StartRequests();
+  }
+  else if (playlists_matched_ <= 0) {
+    no_results_ = true;
+  }
+
+}
+
+void SpotifyRequest::AddPlaylistItemsRequest(const Artist &owner, const Album &playlist, const int offset) {
+
+  PlaylistItemsRequest request;
+  request.owner = owner;
+  request.playlist = playlist;
+  request.offset = offset;
+  playlist_items_requests_queue_.enqueue(request);
+
+  StartRequests();
+
+}
+
+void SpotifyRequest::FlushPlaylistItemsRequests() {
+
+  while (!playlist_items_requests_queue_.isEmpty() && playlist_items_requests_active_ < kMaxConcurrentPlaylistItemsRequests) {
+
+    const PlaylistItemsRequest request = playlist_items_requests_queue_.dequeue();
+    ++playlist_items_requests_active_;
+
+    // Spotify renamed playlists/{id}/tracks to playlists/{id}/items in 2026.
+    ParamList parameters = ParamList() << Param(u"limit"_s, QString::number(kPlaylistItemsLimit)) << Param(u"offset"_s, QString::number(request.offset));
+    QNetworkReply *reply = CreateRequest(QStringLiteral("playlists/%1/items").arg(request.playlist.album_id), parameters);
+    QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, request]() { PlaylistItemsReplyReceived(reply, request.owner, request.playlist, request.offset); });
+
+  }
+
+}
+
+void SpotifyRequest::PlaylistItemsReplyReceived(QNetworkReply *reply, const Artist &owner, const Album &playlist, const int offset) {
+
+  --playlist_items_requests_active_;
+  SongsReceived(reply, owner, playlist, kPlaylistItemsLimit, offset);
 
 }
 

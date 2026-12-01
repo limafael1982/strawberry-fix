@@ -137,6 +137,7 @@ class StreamingSearchView : public QWidget {
 
  private Q_SLOTS:
   void SwapModels();
+  void TextChanged(const QString &text);
   void TextEdited(const QString &text);
   void StartSearch(const QString &query);
   void SearchDone(const int service_id, const SongMap &songs, const QString &error);
@@ -161,8 +162,10 @@ class StreamingSearchView : public QWidget {
   void SearchArtistsClicked(const bool checked);
   void SearchAlbumsClicked(const bool checked);
   void SearchSongsClicked(const bool checked);
+  void SearchPlaylistsClicked(const bool checked);
   void GroupByClicked(QAction *action);
   void SetGroupBy(const CollectionModel::Grouping g);
+  void ApplyModelGrouping();
 
   void AlbumCoverLoaded(const quint64 id, const AlbumCoverLoaderResult &albumcover_result);
 
@@ -195,7 +198,9 @@ class StreamingSearchView : public QWidget {
 
   bool use_pretty_covers_;
   StreamingService::SearchType search_type_;
+  CollectionModel::Grouping user_group_by_;
   bool search_error_;
+  bool awaiting_enter_;
   int last_search_id_;
   int searches_next_id_;
 

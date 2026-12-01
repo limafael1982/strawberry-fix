@@ -42,7 +42,8 @@ class StreamingService : public QObject {
   enum class SearchType {
     Artists = 1,
     Albums = 2,
-    Songs = 3
+    Songs = 3,
+    Playlists = 4
   };
 
   virtual void Exit() = 0;
@@ -59,6 +60,10 @@ class StreamingService : public QObject {
   virtual bool authenticated() const { return false; }
   virtual int Search(const QString &query, const SearchType type) { Q_UNUSED(query); Q_UNUSED(type); return 0; }
   virtual void CancelSearch() {}
+  // Services that return true only search when the user presses Enter, not while typing (avoids burning API quota on every pause).
+  virtual bool search_on_enter() const { return false; }
+  // Services that return true can search playlists, which enables the "playlists" search type in the search view.
+  virtual bool supports_playlist_search() const { return false; }
   virtual bool show_progress() const { return true; }
   virtual bool enable_refresh_button() const { return true; }
 

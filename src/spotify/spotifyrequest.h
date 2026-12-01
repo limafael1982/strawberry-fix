@@ -25,6 +25,7 @@
 #include <QMap>
 #include <QMultiMap>
 #include <QQueue>
+#include <QSet>
 #include <QVariant>
 #include <QString>
 #include <QStringList>
@@ -66,9 +67,10 @@ class SpotifyRequest : public SpotifyBaseRequest {
     QString genre;
   };
   struct Request {
-    Request() : offset(0), limit(0) {}
+    Request() : offset(0), limit(0), kind(0) {}
     int offset;
     int limit;
+    int kind;  // Playlists: 0 = the playlists of the user, 1 = playlist search, 2 = the user itself.
   };
   struct ArtistAlbumsRequest {
     ArtistAlbumsRequest() : offset(0), limit(0) {}
@@ -82,6 +84,12 @@ class SpotifyRequest : public SpotifyBaseRequest {
     Album album;
     int offset;
     int limit;
+  };
+  struct PlaylistItemsRequest {
+    PlaylistItemsRequest() : offset(0) {}
+    Artist owner;
+    Album playlist;
+    int offset;
   };
   struct AlbumCoverRequest {
     QString artist_id;
@@ -110,13 +118,17 @@ class SpotifyRequest : public SpotifyBaseRequest {
 
   void ArtistAlbumsReplyReceived(QNetworkReply *reply, const SpotifyRequest::Artist &artist, const int offset_requested);
   void AlbumSongsReplyReceived(QNetworkReply *reply, const SpotifyRequest::Artist &artist, const SpotifyRequest::Album &album, const int offset_requested);
+  void ArtistTracksReplyReceived(QNetworkReply *reply, const SpotifyRequest::Artist &artist, const int limit_requested);
+  void PlaylistsReplyReceived(QNetworkReply *reply, const int offset, const bool search);
+  void UserReplyReceived(QNetworkReply *reply);
+  void PlaylistItemsReplyReceived(QNetworkReply *reply, const SpotifyRequest::Artist &owner, const SpotifyRequest::Album &playlist, const int offset);
   void AlbumCoverReceived(QNetworkReply *reply, const QString &album_id, const QUrl &url, const QString &filename);
 
  private:
   void StartRequests();
 
   bool IsQuery() const { return (type_ == Type::FavouriteArtists || type_ == Type::FavouriteAlbums || type_ == Type::FavouriteSongs); }
-  bool IsSearch() const { return (type_ == Type::SearchArtists || type_ == Type::SearchAlbums || type_ == Type::SearchSongs); }
+  bool IsSearch() const { return (type_ == Type::SearchArtists || type_ == Type::SearchAlbums || type_ == Type::SearchSongs || type_ == Type::SearchPlaylists); }
 
   void GetArtists();
   void GetAlbums();
@@ -145,6 +157,16 @@ class SpotifyRequest : public SpotifyBaseRequest {
 
   void AddAlbumSongsRequest(const Artist &artist, const Album &album, const int offset = 0);
   void FlushAlbumSongsRequests();
+
+  void AddArtistTracksRequest(const Artist &artist);
+  void FlushArtistTracksRequests();
+
+  void PlaylistsSearch();
+  void FlushPlaylistsRequests();
+  void AddPlaylistItemsRequest(const Artist &owner, const Album &playlist, const int offset = 0);
+  void FlushPlaylistItemsRequests();
+
+  void AbortQueues();
 
   void ParseSong(Song &song, const QJsonObject &json_obj, const Artist &album_artist, const Album &album);
 
@@ -179,6 +201,9 @@ class SpotifyRequest : public SpotifyBaseRequest {
   QQueue<ArtistAlbumsRequest> artist_albums_requests_queue_;
   QQueue<AlbumSongsRequest> album_songs_requests_queue_;
   QQueue<AlbumCoverRequest> album_cover_requests_queue_;
+  QQueue<Artist> artist_tracks_requests_queue_;
+  QQueue<Request> playlists_requests_queue_;
+  QQueue<PlaylistItemsRequest> playlist_items_requests_queue_;
 
   QMap<QString, ArtistAlbumsRequest> artist_albums_requests_pending_;
   QMap<QString, AlbumSongsRequest> album_songs_requests_pending_;
@@ -213,6 +238,13 @@ class SpotifyRequest : public SpotifyBaseRequest {
   int album_songs_requests_total_;
   int album_songs_total_;
   int album_songs_received_;
+
+  int artist_tracks_requests_active_;
+  int playlists_requests_active_;
+  int playlists_matched_;
+  QString search_user_id_;
+  QSet<QString> playlists_seen_;
+  int playlist_items_requests_active_;
 
   int album_covers_requests_total_;
   int album_covers_requests_active_;

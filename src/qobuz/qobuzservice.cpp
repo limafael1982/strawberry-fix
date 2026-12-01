@@ -652,6 +652,8 @@ void QobuzService::SendSearch() {
     case SearchType::Songs:
       query_type = QobuzBaseRequest::Type::SearchSongs;
       break;
+    case SearchType::Playlists:  // Not supported by Qobuz, the search view doesn't offer it.
+      break;
   }
 
   search_request_.reset(new QobuzRequest(this, url_handler_, network_, query_type));

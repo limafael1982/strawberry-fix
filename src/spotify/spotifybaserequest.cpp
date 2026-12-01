@@ -32,7 +32,10 @@ using namespace Qt::Literals::StringLiterals;
 SpotifyBaseRequest::SpotifyBaseRequest(SpotifyService *service, const SharedPtr<NetworkAccessManager> network, QObject *parent)
     : JsonBaseRequest(network, parent),
       service_(service),
-      use_search_credentials_(false) {}
+      use_search_credentials_(false),
+      use_search_user_(false),
+      rate_limited_(false),
+      last_http_status_(0) {}
 
 QString SpotifyBaseRequest::service_name() const {
 
@@ -48,6 +51,7 @@ bool SpotifyBaseRequest::authentication_required() const {
 
 bool SpotifyBaseRequest::authenticated() const {
 
+  if (use_search_user_) return service_->search_user_authenticated();
   return use_search_credentials_ ? service_->search_authenticated() : service_->authenticated();
 
 }
@@ -60,6 +64,7 @@ bool SpotifyBaseRequest::use_authorization_header() const {
 
 QByteArray SpotifyBaseRequest::authorization_header() const {
 
+  if (use_search_user_) return service_->search_user_authorization_header();
   return use_search_credentials_ ? service_->search_authorization_header() : service_->authorization_header();
 
 }
@@ -81,6 +86,7 @@ JsonBaseRequest::JsonObjectResult SpotifyBaseRequest::ParseJsonObject(QNetworkRe
   if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).isValid()) {
     result.http_status_code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
   }
+  last_http_status_ = result.http_status_code;
 
   const QByteArray data = reply->readAll();
   if (!data.isEmpty()) {
@@ -122,9 +128,24 @@ JsonBaseRequest::JsonObjectResult SpotifyBaseRequest::ParseJsonObject(QNetworkRe
     }
   }
 
+  if (result.http_status_code == 429) {
+    // Quota exceeded. Replace Spotify's terse message with an actionable one and let the request abort its remaining calls.
+    rate_limited_ = true;
+    QString message = QStringLiteral("Spotify is rate limiting requests (429). Wait a moment and try again.");
+    const QByteArray retry_after = reply->rawHeader("Retry-After");
+    if (!retry_after.isEmpty()) {
+      message += QStringLiteral(" Spotify asks to wait %1 seconds.").arg(QString::fromLatin1(retry_after).trimmed());
+    }
+    result.error_code = ErrorCode::APIError;
+    result.error_message = message;
+  }
+
   if (reply->error() == QNetworkReply::AuthenticationRequiredError) {
-    if (use_search_credentials_) {
-      service_->ClearSearchSession();
+    if (use_search_user_) {
+      service_->ClearSearchUserSession();
+    }
+    else if (use_search_credentials_) {
+      service_->ReauthenticateSearch();
     }
     else {
       service_->ClearSession();

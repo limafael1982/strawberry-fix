@@ -70,6 +70,7 @@ class OAuthenticator : public QObject {
   QByteArray authorization_header() const;
 
   void Authenticate();
+  void CancelAuthentication();
   void ClearSession();
   void LoadSession();
   void ExternalAuthorizationUrlReceived(const QUrl &request_url);

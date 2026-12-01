@@ -55,6 +55,12 @@ class SpotifySettingsPage : public SettingsPage {
  private Q_SLOTS:
   void LoginClicked();
   void LogoutClicked();
+  void AuthenticateSearchClicked();
+  void SearchLogoutClicked();
+  void SearchUserClicked();
+  void SearchUserLogoutClicked();
+  void SearchUserAuthenticationFinished(const bool success, const QString &error);
+  void SearchAuthenticationFinished(const bool success, const QString &error);
   void LoginSuccess();
   void LoginFailure(const QString &failure_reason);
 

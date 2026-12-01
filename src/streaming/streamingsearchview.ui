@@ -119,6 +119,13 @@
             </widget>
            </item>
            <item>
+            <widget class="QRadioButton" name="radiobutton_search_playlists">
+             <property name="text">
+              <string>playlists</string>
+             </property>
+            </widget>
+           </item>
+           <item>
             <spacer name="spacer_searchby">
              <property name="orientation">
               <enum>Qt::Horizontal</enum>

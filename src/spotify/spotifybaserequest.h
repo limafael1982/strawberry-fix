@@ -45,10 +45,12 @@ class SpotifyBaseRequest : public JsonBaseRequest {
     SearchArtists,
     SearchAlbums,
     SearchSongs,
+    SearchPlaylists,
     StreamURL,
   };
 
   void set_use_search_credentials(const bool use_search_credentials) { use_search_credentials_ = use_search_credentials; }
+  void set_use_search_user(const bool use_search_user) { use_search_user_ = use_search_user; }
 
  protected:
   QString service_name() const override;
@@ -58,11 +60,16 @@ class SpotifyBaseRequest : public JsonBaseRequest {
   QByteArray authorization_header() const override;
 
   QNetworkReply *CreateRequest(const QString &ressource_name, const ParamList &params_provided);
+  bool rate_limited() const { return rate_limited_; }
+  int last_http_status() const { return last_http_status_; }
   JsonObjectResult ParseJsonObject(QNetworkReply *reply);
 
  protected:
   SpotifyService *service_;
   bool use_search_credentials_;
+  bool use_search_user_;
+  bool rate_limited_;
+  int last_http_status_;
 };
 
 #endif  // SPOTIFYBASEREQUEST_H

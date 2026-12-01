@@ -39,6 +39,9 @@ constexpr char kSearchClientSecret[] = "search_client_secret";
 // Separate settings group so the client credentials token used for search does not overwrite the playback session.
 constexpr char kSearchTokenSettingsGroup[] = "SpotifySearch";
 
+// Separate settings group for the user login (own playlists) made with the search client ID.
+constexpr char kSearchUserTokenSettingsGroup[] = "SpotifySearchUser";
+
 constexpr char kAccessToken[] = "access_token";
 constexpr char kRefreshToken[] = "refresh_token";
 constexpr char kExpiresIn[] = "expires_in";

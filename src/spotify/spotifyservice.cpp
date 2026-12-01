@@ -53,6 +53,7 @@ constexpr char kOAuthAuthorizeUrl[] = "https://accounts.spotify.com/authorize";
 constexpr char kOAuthAccessTokenUrl[] = "https://accounts.spotify.com/api/token";
 constexpr char kOAuthRedirectUrl[] = "http://127.0.0.1:8888/login";
 constexpr char kOAuthScope[] = "user-follow-read user-follow-modify user-library-read user-library-modify streaming";
+constexpr char kSearchUserScope[] = "playlist-read-private playlist-read-collaborative";
 constexpr char kClientIDB64[] = "NjViNzA4MDczZmMwNDgwZWE5MmEwNzcyMzNjYTg3YmQ=";
 constexpr char kClientSecretB64[] = "";
 constexpr char kArtistsSongsTable[] = "spotify_artists_songs";
@@ -73,7 +74,9 @@ SpotifyService::SpotifyService(const SharedPtr<TaskManager> task_manager,
       network_(network),
       oauth_(new OAuthenticator(network, this)),
       oauth_search_(new OAuthenticator(network, this)),
+      oauth_search_user_(new OAuthenticator(network, this)),
       timer_search_token_(new QTimer(this)),
+      timer_search_user_timeout_(new QTimer(this)),
       artists_collection_backend_(nullptr),
       albums_collection_backend_(nullptr),
       songs_collection_backend_(nullptr),
@@ -112,6 +115,24 @@ SpotifyService::SpotifyService(const SharedPtr<TaskManager> task_manager,
   oauth_search_->set_type(OAuthenticator::Type::Client_Credentials);
   oauth_search_->set_access_token_url(QUrl(QLatin1String(kOAuthAccessTokenUrl)));
   QObject::connect(oauth_search_, &OAuthenticator::AuthenticationFinished, this, &SpotifyService::SearchOAuthFinished);
+
+  oauth_search_user_->set_settings_group(QLatin1String(SpotifySettings::kSearchUserTokenSettingsGroup));
+  oauth_search_user_->set_type(OAuthenticator::Type::Authorization_Code);
+  oauth_search_user_->set_authorize_url(QUrl(QLatin1String(kOAuthAuthorizeUrl)));
+  oauth_search_user_->set_redirect_url(QUrl(QLatin1String(kOAuthRedirectUrl)));
+  oauth_search_user_->set_access_token_url(QUrl(QLatin1String(kOAuthAccessTokenUrl)));
+  oauth_search_user_->set_scope(QLatin1String(kSearchUserScope));
+  oauth_search_user_->set_use_local_redirect_server(true);
+  oauth_search_user_->set_random_port(false);
+  QObject::connect(oauth_search_user_, &OAuthenticator::AuthenticationFinished, this, &SpotifyService::SearchUserOAuthFinished);
+
+  timer_search_user_timeout_->setSingleShot(true);
+  timer_search_user_timeout_->setInterval(120 * 1000);
+  QObject::connect(timer_search_user_timeout_, &QTimer::timeout, this, [this]() {
+    // The browser never reported back, for example because Spotify refused the redirect URI.
+    oauth_search_user_->CancelAuthentication();
+    Q_EMIT SearchUserAuthenticationFinished(false, tr("Spotify did not answer. If the browser says \"redirect_uri: Not matching configuration\", add http://127.0.0.1:8888/login as a Redirect URI in your Spotify app settings and try again."));
+  });
 
   timer_search_token_->setSingleShot(true);
   QObject::connect(timer_search_token_, &QTimer::timeout, oauth_search_, &OAuthenticator::Authenticate);
@@ -157,6 +178,7 @@ SpotifyService::SpotifyService(const SharedPtr<TaskManager> task_manager,
 
   oauth_->LoadSession();
   oauth_search_->LoadSession();
+  oauth_search_user_->LoadSession();
   SpotifyService::ReloadSettings();
 
 }
@@ -243,7 +265,11 @@ void SpotifyService::ReloadSettings() {
     search_client_id_ = search_client_id;
     search_client_secret_ = search_client_secret;
     ClearSearchSession();
+    ClearSearchUserSession();
   }
+
+  oauth_search_user_->set_client_id(search_client_id_);
+  oauth_search_user_->set_client_secret(search_client_secret_);
 
   ConfigureSearchAuthentication();
 
@@ -296,6 +322,80 @@ void SpotifyService::ClearSearchSession() {
 
 }
 
+void SpotifyService::AuthenticateSearch(const QString &client_id, const QString &client_secret) {
+
+  search_client_id_ = client_id.trimmed();
+  search_client_secret_ = client_secret.trimmed();
+
+  if (search_client_id_.isEmpty() || search_client_secret_.isEmpty()) {
+    ClearSearchSession();
+    Q_EMIT SearchAuthenticationFinished(false, tr("Enter the search Client ID and secret first."));
+    return;
+  }
+
+  ClearSearchSession();
+  oauth_search_->set_client_id(search_client_id_);
+  oauth_search_->set_client_secret(search_client_secret_);
+  oauth_search_->Authenticate();
+
+}
+
+bool SpotifyService::search_user_authenticated() const {
+
+  return oauth_search_user_->authenticated();
+
+}
+
+QByteArray SpotifyService::search_user_authorization_header() const {
+
+  return oauth_search_user_->authorization_header();
+
+}
+
+void SpotifyService::AuthenticateSearchUser(const QString &client_id, const QString &client_secret) {
+
+  search_client_id_ = client_id.trimmed();
+  search_client_secret_ = client_secret.trimmed();
+
+  if (search_client_id_.isEmpty() || search_client_secret_.isEmpty()) {
+    Q_EMIT SearchUserAuthenticationFinished(false, tr("Enter the search Client ID and secret first."));
+    return;
+  }
+
+  oauth_search_user_->set_client_id(search_client_id_);
+  oauth_search_user_->set_client_secret(search_client_secret_);
+  timer_search_user_timeout_->start();
+  oauth_search_user_->Authenticate();
+
+}
+
+void SpotifyService::ClearSearchUserSession() {
+
+  timer_search_user_timeout_->stop();
+
+  oauth_search_user_->ClearSession();
+
+}
+
+void SpotifyService::SearchUserOAuthFinished(const bool success, const QString &error) {
+
+  timer_search_user_timeout_->stop();
+
+  Q_EMIT SearchUserAuthenticationFinished(success, error);
+
+}
+
+void SpotifyService::ReauthenticateSearch() {
+
+  if (search_client_id_.isEmpty() || search_client_secret_.isEmpty()) return;
+
+  timer_search_token_->stop();
+  oauth_search_->set_client_id(search_client_id_);
+  oauth_search_->set_client_secret(search_client_secret_);
+  oauth_search_->Authenticate();
+
+}
+
 void SpotifyService::OAuthFinished(const bool success, const QString &error) {
 
   if (success) {
@@ -320,6 +420,8 @@ void SpotifyService::SearchOAuthFinished(const bool success, const QString &erro
     qLog(Error) << "Spotify: Search authentication failed:" << error;
     timer_search_token_->start(300 * 1000);
   }
+
+  Q_EMIT SearchAuthenticationFinished(success, error);
 
 }
 
@@ -472,11 +574,14 @@ int SpotifyService::Search(const QString &text, const SearchType type) {
 
   next_pending_search_id_++;
 
-  if (text.isEmpty()) {
-    timer_search_delay_->stop();
-    return pending_search_id_;
+  timer_search_delay_->stop();
+
+  // Searches only start when the user presses Enter (see search_on_enter()), so there is no reason to wait.
+  // The timer defers the start to the event loop, which lets the search view register the returned id before any result or error arrives,
+  // and starting it again replaces a search that has not begun yet.
+  if (!text.isEmpty()) {
+    timer_search_delay_->start(0);
   }
-  timer_search_delay_->start();
 
   return pending_search_id_;
 
@@ -484,7 +589,14 @@ int SpotifyService::Search(const QString &text, const SearchType type) {
 
 void SpotifyService::StartSearch() {
 
-  if (!search_authenticated()) {
+  if (pending_search_type_ == SearchType::Playlists) {
+    if (!search_user_authenticated()) {
+      Q_EMIT SearchResults(pending_search_id_, SongMap(), tr("Sign in to your Spotify account in Settings, under Search credentials, to search your playlists."));
+      Q_EMIT OpenSettingsDialog(kSource);
+      return;
+    }
+  }
+  else if (!search_authenticated()) {
     Q_EMIT SearchResults(pending_search_id_, SongMap(), tr("Not authenticated with Spotify."));
     Q_EMIT OpenSettingsDialog(kSource);
     return;
@@ -512,6 +624,9 @@ void SpotifyService::SendSearch() {
       break;
     case SearchType::Songs:
       type = SpotifyBaseRequest::Type::SearchSongs;
+      break;
+    case SearchType::Playlists:
+      type = SpotifyBaseRequest::Type::SearchPlaylists;
       break;
     default:
       // Error("Invalid search type.");
